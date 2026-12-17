@@ -1118,6 +1118,16 @@ class wzry_task:
         return screen
     #
 
+    def 转960画面(self, 屏幕):
+        """把截图统一缩放到 960x540；模板库和坐标参数都以这个尺寸为基准。"""
+        import cv2
+        if 屏幕 is None or not hasattr(屏幕, "shape"):
+            return None
+        if 屏幕.shape[1] == 960 and 屏幕.shape[0] == 540:
+            return 屏幕
+        return cv2.resize(屏幕, (960, 540), interpolation=cv2.INTER_AREA)
+    #
+
     def 匹配模板(self, 屏幕, 模板图, 区域=None):
         """在屏幕(的指定区域)里找模板图, 返回 (最高分, 中心坐标)。用 cv2 单次匹配, 很快"""
         import cv2
@@ -1157,25 +1167,63 @@ class wzry_task:
         return 图
     #
 
+    def 静默查找模板(self, 模板或文件, 阈值=0.84, 屏幕=None):
+        """
+        在 960x540 基准画面上找模板；没找到时不输出任何 NotFound 日志。
+        找到返回 (分数, 实际屏幕像素坐标)，没找到返回 None。
+        """
+        屏幕 = self.截图横屏() if 屏幕 is None else 屏幕
+        小屏 = self.转960画面(屏幕)
+        if 小屏 is None:
+            return None
+        模板文件 = getattr(模板或文件, "filename", 模板或文件)
+        图 = self.载入模板(模板文件, 960)
+        if 图 is None:
+            return None
+        分, 心 = self.匹配模板(小屏, 图)
+        if 分 < float(阈值):
+            return None
+        h, w = 屏幕.shape[:2]
+        实际心 = (
+            int(round(心[0] * w / 960.0)),
+            int(round(心[1] * h / 540.0)),
+        )
+        return 分, 实际心
+    #
+
+    def 静默点击模板(self, 模板或文件, 名称, 阈值=0.84, 屏幕=None):
+        """只有模板确实出现才点击并记一条日志；普通画面不产生旧版 NotFound 噪声。"""
+        找到 = self.静默查找模板(模板或文件, 阈值=阈值, 屏幕=屏幕)
+        if 找到 is None:
+            return False
+        分, 心 = 找到
+        touch(心)
+        TimeECHO(f"检测到{名称}(匹配{分:.2f})，已点击")
+        return True
+    #
+
     def 判断英雄已选中(self, 屏幕=None):
         """
         判断选英雄界面是否已经选中英雄(用于点击后校验)
-        依据: 右下角"确定"按钮的颜色 —— 未选中是灰色(饱和度低), 已选中是金色(饱和度高)
+        依据: 右下角只有已选中英雄后才会出现金色的"确定"按钮。
+        先用模板匹配判断，失败再用按钮区域是否呈金色兜底。
         """
         try:
-            import cv2
             screen = self.截图横屏() if 屏幕 is None else 屏幕
-            if screen is None or not hasattr(screen, "shape"):
+            小屏 = self.转960画面(screen)
+            if 小屏 is None:
                 return False
-            h, w = screen.shape[:2]
-            # "确定"按钮中心约在 record_pos=(0.421, 0.237) 处, 取其周围一块区域
-            cx, cy = int((0.5 + 0.421) * w), int(0.5 * h + 0.237 * w)
-            rx, ry = int(0.055 * w), int(0.022 * w)
-            roi = screen[max(0, cy - ry):cy + ry, max(0, cx - rx):cx + rx]
+            图 = self.载入模板("tpl1689666339749.png", 960)
+            if 图 is not None:
+                分, _ = self.匹配模板(小屏, 图, 区域=(810, 455, 960, 540))
+                if 分 >= 0.80:
+                    return True
+            # 兜底必须判断“金色”：未选中按钮其实是高饱和的蓝灰色，不能只看饱和度。
+            roi = 小屏[468:530, 825:955]
             if roi.size == 0:
                 return False
-            sat = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)[:, :, 1].mean()
-            return float(sat) > 60
+            b, g, r = [float(v) for v in roi.mean(axis=(0, 1))]
+            return (图 is not None and 分 >= 0.62 and r > b + 30 and r > g + 15)
         except Exception as e:
             TimeECHO(f"判断英雄是否已选中出错: {e}")
             return False
@@ -1253,13 +1301,19 @@ class wzry_task:
     # 依据: 用户提供的弹窗截图(849x478, 由 1920x1080 等比缩小), 换算到 960x540 逻辑坐标量得。
     # 弹窗位置固定(居中), 所以各控件相对位置是常数(都在 960x540 逻辑坐标下)。
     # 单位都是像素/占比, 运行时按 实际屏宽/960 缩放。
+    分路弹窗_标题模板 = "tpl_lane_popup_title.png"       # 只截标题，不受下面哪一行被勾选影响
+    分路弹窗_标题阈值 = 0.78
+    分路弹窗_标题标称左上 = (230.0, 89.0)                # 960x540 下标题左上角
+    分路弹窗_标题到面板 = (108.0, 44.0)                  # 标题左上 -> 面板左上
     分路弹窗_面板模板 = "tpl_popup_panel.png"       # 整块弹窗面板(960x540 基准)
     分路弹窗_面板阈值 = 0.60                        # 面板匹配分数阈值(真弹窗 0.99, 实机截图最高 0.26)
     分路弹窗_面板左上 = (122.1, 45.2)               # 面板左上角标称位置(960基准), 用来校验匹配位置
     分路弹窗_面板容差 = 80                          # 匹配到的左上角允许偏离标称位置多少(960逻辑px)
     分路弹窗_面板到确认 = (447.8, 409.5)            # 面板左上角 -> "确认"按钮中心 的偏移
-    分路弹窗_分路行中心 = (192.3, 243.9, 295.4, 346.9, 398.5)   # 5 条分路行的中心 y
+    分路弹窗_分路行中心 = (190.0, 242.0, 294.0, 347.0, 398.0)   # 5 条分路复选框中心 y(960基准)
+    分路弹窗_分路名 = ("对抗", "打野", "中路", "游走", "发育")
     分路弹窗_确认中心 = (569.9, 454.7)  # "确认"按钮中心
+    分路弹窗_复选框中心x = 568.0       # 5 个复选框中心 x(960基准)
     分路弹窗_复选框横偏 = -2.3         # 分路行复选框中心 相对"确认"按钮中心的横向偏移
     分路弹窗_取消横偏 = -178.6         # "取消"按钮中心 相对"确认"按钮中心的横向偏移
 
@@ -1277,30 +1331,96 @@ class wzry_task:
         最后再校验一次匹配位置: 弹窗居中、位置固定, 偏离标称位置太多就当没找到,
         免得别的东西凑巧像, 在选英雄界面乱点(点到英雄网格就是选错英雄)。
         """
-        import cv2
         屏幕 = self.截图横屏() if 屏幕 is None else 屏幕
-        if 屏幕 is None:
+        小屏 = self.转960画面(屏幕)
+        if 小屏 is None:
             return None
+        缩放x = 屏幕.shape[1] / 960.0
+        缩放y = 屏幕.shape[0] / 540.0
+
+        # 首选只匹配弹窗标题：不会因为勾选项/当前分路变化而掉分。
+        标题图 = self.载入模板(self.分路弹窗_标题模板, 960)
+        if 标题图 is not None:
+            分, 心 = self.匹配模板(小屏, 标题图)
+            左 = 心[0] - 标题图.shape[1] / 2.0
+            上 = 心[1] - 标题图.shape[0] / 2.0
+            标称左, 标称上 = self.分路弹窗_标题标称左上
+            if 分 >= self.分路弹窗_标题阈值 and abs(左 - 标称左) <= 70 and abs(上 - 标称上) <= 50:
+                面板左 = 左 - self.分路弹窗_标题到面板[0]
+                面板上 = 上 - self.分路弹窗_标题到面板[1]
+                确认心 = (
+                    int(round((面板左 + self.分路弹窗_面板到确认[0]) * 缩放x)),
+                    int(round((面板上 + self.分路弹窗_面板到确认[1]) * 缩放y)),
+                )
+                return f"标题匹配{分:.2f}", 确认心
+
+        # 兼容旧资源：标题模板缺失时仍用整块面板模板识别。
         图 = self.载入模板(self.分路弹窗_面板模板, 960)
         if 图 is None:
             return None
-        小屏 = cv2.resize(屏幕, (960, 540), interpolation=cv2.INTER_AREA)
         分, 心 = self.匹配模板(小屏, 图)
         if 分 < self.分路弹窗_面板阈值:
             return None
-        左 = 心[0] - 图.shape[1] / 2.0      # 面板左上角(960基准)
+        左 = 心[0] - 图.shape[1] / 2.0
         上 = 心[1] - 图.shape[0] / 2.0
         if (abs(左 - self.分路弹窗_面板左上[0]) > self.分路弹窗_面板容差
                 or abs(上 - self.分路弹窗_面板左上[1]) > self.分路弹窗_面板容差):
             TimeECHO(f"弹窗模板匹配{分:.2f}但落点不对(左上({左:.0f},{上:.0f})), 当没找到")
             return None
-        缩放 = self.移动端.resolution[0] / 960.0
-        确认心 = (int((左 + self.分路弹窗_面板到确认[0]) * 缩放),
-                  int((上 + self.分路弹窗_面板到确认[1]) * 缩放))
+        确认心 = (
+            int(round((左 + self.分路弹窗_面板到确认[0]) * 缩放x)),
+            int(round((上 + self.分路弹窗_面板到确认[1]) * 缩放y)),
+        )
         return f"面板匹配{分:.2f}", 确认心
     #
 
-    def 处理分路冲突弹窗(self, 最多换分路=4):
+    def 识别分路弹窗选项(self, 屏幕=None, 确认心=None):
+        """识别弹窗 5 条分路各自是 已选 / 可勾选 / 不可用，并返回实际点击坐标。"""
+        屏幕 = self.截图横屏() if 屏幕 is None else 屏幕
+        小屏 = self.转960画面(屏幕)
+        if 小屏 is None:
+            return []
+        缩放x = 屏幕.shape[1] / 960.0
+        缩放y = 屏幕.shape[0] / 540.0
+        基准确认 = self.分路弹窗_确认中心
+        if 确认心 is None:
+            确认960 = 基准确认
+        else:
+            确认960 = (确认心[0] / 缩放x, 确认心[1] / 缩放y)
+        横偏 = 确认960[0] - 基准确认[0]
+        纵偏 = 确认960[1] - 基准确认[1]
+        x = self.分路弹窗_复选框中心x + 横偏
+        选项 = []
+        for i, (分路, 标称y) in enumerate(zip(self.分路弹窗_分路名, self.分路弹窗_分路行中心)):
+            y = 标称y + 纵偏
+            x0, y0 = max(0, int(round(x - 10))), max(0, int(round(y - 10)))
+            区域 = 小屏[y0:y0 + 20, x0:x0 + 20]
+            if 区域.size == 0:
+                状态 = "不可用"
+            else:
+                均色 = 区域.mean(axis=(0, 1))
+                b, g, r = [float(v) for v in 均色]
+                平均亮度 = float(区域.mean())
+                最大亮度 = int(区域.max())
+                if 最大亮度 >= 185 and b > r + 45:
+                    状态 = "已选"
+                elif 平均亮度 <= 75 and 最大亮度 < 115:
+                    状态 = "可勾选"
+                else:
+                    状态 = "不可用"
+            选项.append({
+                "序号": i,
+                "分路": 分路,
+                "状态": 状态,
+                "点击": (
+                    int(round(x * 缩放x)),
+                    int(round(y * 缩放y)),
+                ),
+            })
+        return 选项
+    #
+
+    def 处理分路冲突弹窗(self, 最多换分路=4, 已尝试分路=None):
         """
         处理"调整分路"弹窗, 返回 True 表示弹窗已经被关掉(可以重新选英雄了)。
 
@@ -1311,48 +1431,86 @@ class wzry_task:
                           -> 再点一次英雄 -> 再走一遍换分路 -> 才真正选上。
           所以调用方要配合"点了没选上就重来一轮"的循环(见 选择英雄_卡片匹配)。
 
-        做法:
-          1) 弹窗一般已经默认勾好一条可用分路 -> 先直接点"确认", 弹窗关掉就收工;
-          2) 若没关(默认勾的是被占用那条), 再依次勾选 5 条分路的复选框、每次跟着点"确认",
-             直到弹窗消失。
-        每轮都重新定位弹窗(而不是沿用上一轮的坐标), 避免弹窗刚关、界面切换时点到别的地方。
+        新做法:
+          1) 只从画面上识别真正“可勾选”的空缺行，跳过蓝色高亮的当前/重复分路；
+          2) 若已有一条勾好，直接确认；否则点一个空缺行并重新识别，确认勾选生效后再点确认；
+          3) 已尝试的分路记入集合，第二轮不会重复点同一行。
+        每轮都重新定位弹窗，避免弹窗已关闭时点到下面的英雄列表。
         """
+        if 已尝试分路 is None:
+            本轮已试 = set()
+        else:
+            本轮已试 = 已尝试分路
         r = self.找分路冲突弹窗()
         if r is None:
             return False
         说明, 确认心 = r
-        TimeECHO(f"检测到'调整分路'弹窗({说明}), 先直接点'确认'")
-        touch(确认心)
-        sleep(1.3)
-        if self.找分路冲突弹窗() is None:
-            TimeECHO("分路弹窗已关闭")
-            return True
-        换过 = 0
-        while 换过 < 最多换分路 and 换过 < len(self.分路弹窗_分路行中心):
-            r = self.找分路冲突弹窗()          # 每轮重新定位, 防止界面动过
-            if r is None:
+        当前屏幕 = self.截图横屏()
+        选项 = self.识别分路弹窗选项(当前屏幕, 确认心)
+        已选 = [项 for 项 in 选项 if 项["状态"] == "已选"]
+        TimeECHO(
+            f"检测到'调整分路'弹窗({说明})；分路状态："
+            + "，".join(f"{项['分路']}={项['状态']}" for 项 in 选项)
+        )
+
+        # 常见情况：系统已自动勾好一个空缺分路，直接确认即可，不再浪费时间盲点。
+        if 已选:
+            选择 = 已选[0]["分路"]
+            touch(确认心)
+            sleep(0.9)
+            if self.找分路冲突弹窗() is None:
+                本轮已试.add(选择)
+                TimeECHO(f"已确认分路[{选择}]")
+                return True
+
+        候选 = [
+            项 for 项 in 选项
+            if 项["状态"] == "可勾选" and 项["分路"] not in 本轮已试
+        ]
+        for 项 in 候选[:max(1, int(最多换分路))]:
+            分路 = 项["分路"]
+            TimeECHO(f"勾选空缺分路[{分路}]")
+            touch(项["点击"])
+            sleep(0.35)
+            新弹窗 = self.找分路冲突弹窗()
+            if 新弹窗 is None:
+                # 极少数版本勾选后会直接关闭弹窗。
+                本轮已试.add(分路)
+                TimeECHO(f"分路[{分路}]已生效")
+                return True
+            _, 新确认心 = 新弹窗
+            新选项 = self.识别分路弹窗选项(self.截图横屏(), 新确认心)
+            已生效 = any(
+                新项["分路"] == 分路 and 新项["状态"] == "已选"
+                for 新项 in 新选项
+            )
+            if not 已生效:
+                TimeECHO(f"分路[{分路}]未能勾选，继续尝试其他空缺分路")
+                continue
+            touch(新确认心)
+            sleep(0.9)
+            if self.找分路冲突弹窗() is None:
+                本轮已试.add(分路)
+                TimeECHO(f"已选择空闲分路[{分路}]并确认")
+                return True
+
+        # 最后再尝试一次直接确认（兼容“已选但视觉分类没识别出来”的版本）。
+        if self.找分路冲突弹窗() is not None:
+            touch(确认心)
+            sleep(0.8)
+            if self.找分路冲突弹窗() is None:
                 TimeECHO("分路弹窗已关闭")
                 return True
-            _, 确认心 = r
-            缩放 = self.移动端.resolution[0] / 960.0
-            纵偏 = self.分路弹窗_确认中心[1] - self.分路弹窗_分路行中心[换过]
-            复选框 = (int(确认心[0] + self.分路弹窗_复选框横偏 * 缩放), int(确认心[1] - 纵偏 * 缩放))
-            TimeECHO(f"直接确认无效, 改勾第{换过+1}条分路{复选框}再确认")
-            touch(复选框)
-            sleep(0.4)
-            touch(确认心)
-            sleep(1.3)
-            换过 += 1
-        TimeECHO(f"换了{换过}条分路, '调整分路'弹窗仍未关闭")
-        TimeECHO("点'取消'把弹窗关掉, 免得卡在弹窗上影响后面的匹配")
+
+        TimeECHO("未能切换可用分路，点'取消'关闭弹窗，避免遮住英雄列表")
         r = self.找分路冲突弹窗()
         if r is None:
             return True
         _, 确认心 = r
-        缩放 = self.移动端.resolution[0] / 960.0
-        取消心 = (int(确认心[0] + self.分路弹窗_取消横偏 * 缩放), int(确认心[1]))
+        缩放x = self.移动端.resolution[0] / 960.0
+        取消心 = (int(确认心[0] + self.分路弹窗_取消横偏 * 缩放x), int(确认心[1]))
         touch(取消心)
-        sleep(1.0)
+        sleep(0.8)
         return self.找分路冲突弹窗() is None
     #
 
@@ -1382,7 +1540,7 @@ class wzry_task:
         return False
     #
 
-    def 切换英雄排序为默认(self, 面板区域=(1095, 90, 1700, 500)):
+    def 切换英雄排序为默认(self, 面板区域=(548, 45, 850, 250)):
         """
         选英雄前把英雄列表排序切回"英雄名称"(默认排序)。
         原因: 战力/熟练度排序会在头像下方多一条数值条幅, 卡片外观变化会导致卡片匹配失败。
@@ -1391,21 +1549,25 @@ class wzry_task:
                所以选项不能用写死坐标, 必须靠模板找)。
         找不到面板/选项就放弃(不影响后续: 卡片匹配带多尺度兜底)。
         """
-        import cv2
         控件pos = (0.289, -0.259)      # 列表右上角排序控件(1920x1080 实测约 (1515, 42))
-        w = self.移动端.resolution[0]
-        图名称 = self.载入模板("tpl_sort_name.png", w)
-        图战力 = self.载入模板("tpl_sort_power.png", w)
+        图名称 = self.载入模板("tpl_sort_name.png", 960)
+        图战力 = self.载入模板("tpl_sort_power.png", 960)
         if 图名称 is None:
             TimeECHO("缺少 tpl_sort_name.png, 跳过排序切换")
             return False
-        屏幕 = self.截图横屏()
+        实际屏幕 = self.截图横屏()
+        屏幕 = self.转960画面(实际屏幕)
         if 屏幕 is None:
             return False
+        缩放 = 实际屏幕.shape[1] / 960.0
+
+        def 还原坐标(点):
+            return (int(round(点[0] * 缩放)), int(round(点[1] * 缩放)))
+
         # a) 排序面板已经开着(能看到"英雄名称"选项) -> 直接点它
         分, 心 = self.匹配模板(屏幕, 图名称, 区域=面板区域)
         if 分 >= 0.80:
-            touch(心)
+            touch(还原坐标(心))
             TimeECHO(f"排序面板已开着, 点击'英雄名称'切回默认排序(匹配{分:.2f})")
             sleep(1)
             return True
@@ -1413,16 +1575,18 @@ class wzry_task:
         #  容易误判导致跳过切换, 所以删掉了这个快捷判断, 一律走下面的面板匹配)
         self.Tool.touch_record_pos(控件pos, self.移动端.resolution, "英雄排序控件")
         sleep(1.5)
-        屏幕 = self.截图横屏()
+        实际屏幕 = self.截图横屏()
+        屏幕 = self.转960画面(实际屏幕)
         if 屏幕 is None:
             return False
+        缩放 = 实际屏幕.shape[1] / 960.0
         # c) 面板弹出后, 用模板找"英雄名称"选项(面板高低不同, 不能写死坐标)
         分名称, 心名称 = self.匹配模板(屏幕, 图名称, 区域=面板区域)
         分战力 = 0.0
         if 图战力 is not None:
             分战力, _ = self.匹配模板(屏幕, 图战力, 区域=面板区域)
         if 分名称 >= 0.80:
-            touch(心名称)
+            touch(还原坐标(心名称))
             TimeECHO(f"排序面板已弹出, 点击'英雄名称'切回默认排序(匹配{分名称:.2f}, 战力样式匹配{分战力:.2f})")
             sleep(1)
             return True
@@ -1433,6 +1597,87 @@ class wzry_task:
         self.Tool.touch_record_pos(控件pos, self.移动端.resolution, "收起排序面板")
         sleep(1)
         return False
+    #
+
+    def 匹配当前屏英雄卡片(self, 小屏, 模板列表, 列表区域):
+        """在 960x540 的小屏里匹配当前屏的英雄卡片，返回 (命中信息或None, 本屏最高分)。"""
+        import cv2
+        最佳 = None
+        本屏最高分 = 0.0
+        for 模板名, 模板图, 模板阈值 in 模板列表:
+            for 比例 in (1.0, 0.9, 0.8):
+                if 比例 >= 0.999:
+                    试图 = 模板图
+                else:
+                    试图 = cv2.resize(
+                        模板图,
+                        (
+                            max(8, int(模板图.shape[1] * 比例)),
+                            max(8, int(模板图.shape[0] * 比例)),
+                        ),
+                    )
+                试分, 试心 = self.匹配模板(小屏, 试图, 区域=列表区域)
+                本屏最高分 = max(本屏最高分, 试分)
+                if 试分 >= 模板阈值 and (最佳 is None or 试分 > 最佳["分数"]):
+                    最佳 = {
+                        "分数": 试分,
+                        "中心": 试心,
+                        "比例": 比例,
+                        "模板名": 模板名,
+                        "模板图": 试图,
+                    }
+        return 最佳, 本屏最高分
+    #
+
+    def 回到英雄列表顶部(self, 最大滑动=4, 列表区域=(0, 32, 845, 513)):
+        """在选英雄界面把展开后的英雄网格滑回顶部，返回滑完后的 960x540 画面。"""
+        import cv2
+        实际 = self.截图横屏()
+        小屏 = self.转960画面(实际)
+        if 小屏 is None:
+            return None
+        # 分路弹窗关闭后，部分版本会把英雄列表收回默认的窄列表；先重新展开，否则根本扫不到目标卡片。
+        展开图 = self.载入模板("tpl1689666324375.png", 960)
+        if 展开图 is not None:
+            分, 心 = self.匹配模板(小屏, 展开图, 区域=列表区域)
+            if 分 > 0.80:
+                h, w = 实际.shape[:2]
+                实际心 = (
+                    int(round(心[0] * w / 960.0)),
+                    int(round(心[1] * h / 540.0)),
+                )
+                touch(实际心)
+                sleep(1.2)
+                实际 = self.截图横屏()
+                小屏 = self.转960画面(实际)
+                if 小屏 is None:
+                    return None
+        for _ in range(max(1, int(最大滑动))):
+            h, w = 实际.shape[:2]
+            swipe(
+                (int(0.36 * w), int(0.16 * h)),
+                (int(0.36 * w), int(0.86 * h)),
+                duration=0.32,
+            )
+            sleep(0.45)
+            实际 = self.截图横屏()
+            当前 = self.转960画面(实际)
+            if 当前 is None:
+                break
+            x0, y0, x1, y1 = 列表区域
+            变化像素 = int(
+                (
+                    cv2.absdiff(
+                        小屏[y0:y1, x0:x1],
+                        当前[y0:y1, x0:x1],
+                    ).max(axis=2)
+                    > 30
+                ).sum()
+            )
+            小屏 = 当前
+            if 变化像素 < 260:
+                break
+        return 小屏
     #
 
     def 选择英雄_卡片匹配(self, 英雄名=None, 英雄卡片=None, 最大滑动=10, 阈值=0.88, 裁边=0.10):
@@ -1449,8 +1694,8 @@ class wzry_task:
               因为"英雄名称"排序下整张卡片最准(0.94~0.98), 而"战力/熟练度"排序会在卡片
               下半部分多出名字/数值条幅, 整张只有 0.76, 改用上部就能到 0.98。
               每套再按 1.0/0.9/0.8 三种缩放各匹配一次, 取最高分(共6次, 约0.5秒)。
-        注意: 选英雄只有20秒倒计时, 所以这里不用 airtest 的 exists()(它会依次试 mstpl/tpl/sift/brisk,
-              一次要好几秒), 而是自己截图 + cv2 单次匹配(约0.1~0.2秒), 实测3屏内 <10秒。
+        注意: 选英雄只有20秒倒计时, 所以统一缩到 960x540 后做 cv2 匹配,
+              比直接在 1080p 上匹配快约 4 倍；分路冲突后回到列表顶部重新找，保证二次选择可靠。
         """
         import time
         import cv2
@@ -1460,12 +1705,12 @@ class wzry_task:
         if 英雄卡片 is None:
             TimeECHO(f"没找到[{英雄名}]的卡片模板(assets/hero_{英雄名}.png), 回退坐标网格选择英雄")
             return self.选择英雄_坐标网格()
-        屏幕 = self.截图横屏()
-        if 屏幕 is None:
+        实际屏幕 = self.截图横屏()
+        小屏 = self.转960画面(实际屏幕)
+        if 小屏 is None:
             TimeECHO("截图失败, 回退坐标网格选择英雄")
             return self.选择英雄_坐标网格()
-        h, w = 屏幕.shape[:2]
-        卡片图 = self.载入模板(英雄卡片, w)
+        卡片图 = self.载入模板(英雄卡片, 960)
         if 卡片图 is None:
             TimeECHO(f"卡片模板不存在或读取失败[{英雄卡片}], 回退坐标网格选择英雄")
             return self.选择英雄_坐标网格()
@@ -1480,79 +1725,92 @@ class wzry_task:
             if 卡片图.shape[1] - 2 * 裁x > 10 and 下 - 上 > 10:
                 模板列表.append(("上部", 卡片图[上:下, 裁x:卡片图.shape[1] - 裁x], 0.95))
         模板列表.append(("整张", 卡片图, 阈值))
-        # 只在这个区域里找卡片(英雄列表所在区域), 避免误匹配到右侧英雄展示区
-        列表区域 = (0, int(0.06 * h), int(0.88 * w), int(0.95 * h))
+        # 以下坐标全部是 960x540 基准；只找英雄网格，避免误匹配右侧英雄展示区。
+        列表区域 = (0, int(0.06 * 540), int(0.88 * 960), int(0.95 * 540))
+
+        def 还原坐标(点960):
+            h, w = 实际屏幕.shape[:2]
+            return (
+                int(round(点960[0] * w / 960.0)),
+                int(round(点960[1] * h / 540.0)),
+            )
+
         # 1) 列表收起时, 先点列表右侧箭头展开(用项目自带模板便宜地判断)
-        展开图 = self.载入模板("tpl1689666324375.png", w)
+        展开图 = self.载入模板("tpl1689666324375.png", 960)
         if 展开图 is not None:
-            分数, 中心 = self.匹配模板(屏幕, 展开图, 区域=列表区域)
+            分数, 中心 = self.匹配模板(小屏, 展开图, 区域=列表区域)
             if 分数 > 0.80:
                 TimeECHO(f"展开英雄列表(匹配{分数:.2f})")
-                touch(中心)
-                sleep(2)
+                touch(还原坐标(中心))
+                sleep(1.2)
         # 1.5) 每次选英雄前把排序切回默认(英雄名称): 战力/熟练度排序会在头像下多出数值条幅,
         #      卡片外观变化会让匹配失败(实测踩过), 所以先切回来再找卡片
         try:
             self.切换英雄排序为默认()
         except Exception as e:
             TimeECHO(f"切换英雄排序异常(忽略, 后面有多尺度兜底): {e}")
-        屏幕 = self.截图横屏()
+        实际屏幕 = self.截图横屏()
+        小屏 = self.转960画面(实际屏幕)
+        if 小屏 is None:
+            TimeECHO("切换排序后截图失败, 回退坐标网格选择英雄")
+            return self.选择英雄_坐标网格()
         # 2) 逐屏找卡片: 命中就点并校验是否真的选中; 没命中就把列表往上翻一屏再找
         #    若英雄的"推荐分路"被真人队友抢了, 卡片会变灰 —— 实测变灰的英雄仍然能选,
         #    只是点下去会弹"调整分路", 必须先换一条分路才能选上, 所以这里要重来几轮。
-        上一屏 = None
         滑动方向 = "后"   # 先在列表里往后翻; 翻不动了会自动改成往回翻
         # 有些模式(如自定义房间)进来时可能已经默认选中了英雄, 那样"确定"本来
         # 就是金色, 不能作为点击后的判断依据 —— 这种情况直接以卡片匹配分数为准。
-        进入时已选中 = self.判断英雄已选中(屏幕)
+        进入时已选中 = self.判断英雄已选中(实际屏幕)
         if 进入时已选中:
             TimeECHO("进入选英雄界面时已有英雄被选中, 点击后不再用'确定'按钮颜色判断")
         _最大分路轮次 = 3       # "点了没选上 -> 换分路 -> 再点一次"最多重来几轮(别把20秒耗光)
         _分路轮次 = 0
+        已尝试分路 = set()
         _翻页 = 0
-        while _翻页 <= 最大滑动:
-            屏幕 = self.截图横屏()
-            if 屏幕 is None:
+        截止时间 = t0 + 17.5
+        while _翻页 <= 最大滑动 and time.time() < 截止时间:
+            实际屏幕 = self.截图横屏()
+            小屏 = self.转960画面(实际屏幕)
+            if 小屏 is None:
                 sleep(0.5)
                 _翻页 += 1
                 continue
-            # 两套模板 × 三种缩放, 各自用自己的阈值判断, 命中就用(约0.5秒)
-            分数, 中心, 最佳比例, 最佳模板, 最佳模板图 = 0.0, (0, 0), 1.0, "", None
-            本屏最高分 = 0.0
-            for 模板名, 模板图, 模板阈值 in 模板列表:
-                for 比例 in (1.0, 0.9, 0.8):
-                    if 比例 >= 0.999:
-                        试图 = 模板图
-                    else:
-                        试图 = cv2.resize(模板图, (max(8, int(模板图.shape[1] * 比例)), max(8, int(模板图.shape[0] * 比例))))
-                    试分, 试心 = self.匹配模板(屏幕, 试图, 区域=列表区域)
-                    if 试分 > 本屏最高分:
-                        本屏最高分 = 试分
-                    if 试分 >= 模板阈值 and 试分 > 分数:
-                        分数, 中心, 最佳比例, 最佳模板, 最佳模板图 = 试分, 试心, 比例, 模板名, 试图
-            if 分数 > 0:
+            # 两套模板 × 三种缩放，命中后记录该屏画面，供点击前判断卡片是否变灰。
+            最佳, 本屏最高分 = self.匹配当前屏英雄卡片(小屏, 模板列表, 列表区域)
+            if 最佳 is not None:
+                分数 = 最佳["分数"]
+                中心 = 最佳["中心"]
+                最佳比例 = 最佳["比例"]
+                最佳模板 = 最佳["模板名"]
+                最佳模板图 = 最佳["模板图"]
                 # 卡片变灰 = 推荐分路被真人队友占了。这时点下去不是没反应, 而是弹"调整分路":
                 # 换掉分路后仍然能选到目标英雄, 所以先点下去, 弹窗交给 处理分路冲突弹窗()
-                if 最佳模板图 is not None and self.卡片变灰了吗(屏幕, 中心, 最佳模板图):
+                if 最佳模板图 is not None and self.卡片变灰了吗(小屏, 中心, 最佳模板图):
                     TimeECHO(f"[{英雄名}]卡片变灰: 推荐分路被真人队友占了, 点它试试(会弹'调整分路')")
-                touch(中心)
-                TimeECHO(f"第{_翻页+1}屏匹配到[{英雄名}]卡片{中心}(匹配{分数:.2f}, {最佳模板}模板, 尺度{最佳比例:.2f}), 已点击, 累计{time.time()-t0:.1f}s")
-                sleep(1.2)
+                实际中心 = 还原坐标(中心)
+                touch(实际中心)
+                TimeECHO(f"第{_翻页+1}屏匹配到[{英雄名}]卡片{实际中心}(匹配{分数:.2f}, {最佳模板}模板, 尺度{最佳比例:.2f}), 已点击, 累计{time.time()-t0:.1f}s")
+                sleep(0.75)
                 # 先看有没有弹"调整分路"(推荐分路被真人队友抢了)。弹窗开着时右下角"确定"是灰的,
                 # 所以必须先处理弹窗、再判断英雄选中没。
-                有弹窗 = self.处理分路冲突弹窗()
+                有弹窗 = self.处理分路冲突弹窗(已尝试分路=已尝试分路)
                 if 有弹窗:
                     _分路轮次 += 1
                     TimeECHO(f"分路弹窗已处理(第{_分路轮次}轮)")
-                    sleep(0.7)
+                    sleep(0.35)
                     # 换完分路后可能英雄就已经选上了 —— 那就别再点一次(可能把选中点掉)
                     if 进入时已选中 or self.判断英雄已选中():
                         TimeECHO(f"换完分路已选中[{英雄名}], 选英雄共耗时{time.time()-t0:.1f}s")
                         return True
                     if _分路轮次 <= _最大分路轮次:
-                        TimeECHO(f"退回'未选英雄'界面, 重新选一次[{英雄名}](第{_分路轮次}/{_最大分路轮次}轮)")
-                        sleep(0.5)
-                        continue    # 不翻页, 重新截图找同一张卡
+                        TimeECHO(
+                            f"分路已变更, 回到英雄列表顶部重新选择[{英雄名}]"
+                            f"(第{_分路轮次}/{_最大分路轮次}轮)"
+                        )
+                        self.回到英雄列表顶部(列表区域=列表区域)
+                        滑动方向 = "后"
+                        _翻页 = 0
+                        continue
                     TimeECHO(f"分路冲突处理了{_分路轮次}轮还选不上[{英雄名}], 改用备用英雄保证这局能开")
                     if self.选择备用英雄():
                         return True
@@ -1565,27 +1823,38 @@ class wzry_task:
                 TimeECHO(f"第{_翻页+1}屏未匹配到[{英雄名}]卡片(最高{本屏最高分:.2f}, 未达阈值)")
             if _翻页 >= 最大滑动:
                 break
-            _翻页 += 1
             # 英雄网格是竖向滚动的: 先往列表后面翻; 翻不动了就改为往回翻(目标英雄可能在前面)
             # (实测: 展开后的9列网格竖向滑动有效, 横向滑动完全无效; 收起的两列小列表不可滑)
+            h, w = 实际屏幕.shape[:2]
             if 滑动方向 == "后":
                 swipe((int(0.36 * w), int(0.88 * h)), (int(0.36 * w), int(0.14 * h)), duration=0.4)
             else:
                 swipe((int(0.36 * w), int(0.14 * h)), (int(0.36 * w), int(0.88 * h)), duration=0.4)
-            sleep(0.8)
+            sleep(0.5)
             # 万一滑到底了(内容不动了), 就不再继续滑, 直接兜底
-            当前 = self.截图横屏()
-            if 上一屏 is not None and 当前 is not None:
-                if int((cv2.absdiff(上一屏[列表区域[1]:列表区域[3], 列表区域[0]:列表区域[2]],
-                                    当前[列表区域[1]:列表区域[3], 列表区域[0]:列表区域[2]]).max(axis=2) > 30).sum()) < 1000:
+            当前 = self.转960画面(self.截图横屏())
+            if 当前 is not None:
+                x0, y0, x1, y1 = 列表区域
+                变化像素 = int(
+                    (
+                        cv2.absdiff(
+                            小屏[y0:y1, x0:x1],
+                            当前[y0:y1, x0:x1],
+                        ).max(axis=2)
+                        > 30
+                    ).sum()
+                )
+                _翻页 += 1
+                if 变化像素 < 260:
                     if 滑动方向 == "后":
                         TimeECHO("已翻到列表末尾, 改为往回翻(目标英雄可能在前面)")
                         滑动方向 = "前"
-                        上一屏 = 当前
+                        _翻页 = max(0, _翻页 - 1)
                         continue
                     TimeECHO("列表两头都翻不动了, 停止滑动")
                     break
-            上一屏 = 当前
+            else:
+                _翻页 += 1
         # 3) 全部找不到 -> 回退坐标网格
         TimeECHO(f"未匹配到[{英雄名}]卡片, 回退坐标网格选择英雄")
         return self.选择英雄_坐标网格()
@@ -1759,6 +2028,39 @@ class wzry_task:
         self.Tool.existsTHENtouch(关闭技能介绍2, "关闭技能介绍2", savepos=False)
         #
 
+    def 尝试从结算返回(self):
+        """结算页优先点击正常的“返回房间/返回大厅”，成功返回 True。"""
+        if self.对战结束返回房间:
+            if self.静默点击模板(
+                self.图片.返回房间按钮,
+                "返回房间",
+                阈值=0.86,
+            ):
+                sleep(7)
+                self.网络优化()
+                if self.判断房间中(处理=False):
+                    return True
+        else:
+            返回大厅 = Template(
+                r"tpl1689667243845.png",
+                record_pos=(-0.082, 0.221),
+                resolution=(960, 540),
+                threshold=0.9,
+            )
+            if self.静默点击模板(返回大厅, "返回大厅", 阈值=0.86):
+                sleep(7)
+                确认返回大厅 = Template(
+                    r"tpl1689667256973.png",
+                    record_pos=(0.094, 0.115),
+                    resolution=(960, 540),
+                )
+                self.静默点击模板(确认返回大厅, "确定返回大厅", 阈值=0.80)
+                sleep(5)
+                if self.判断大厅中(acce=False, 检测更新=True):
+                    return True
+        return False
+    #
+
     def 结束人机匹配(self):
         TimeECHO(f"开始结束人机匹配:{self.对战模式}")
         if not self.check_run_status():
@@ -1796,6 +2098,7 @@ class wzry_task:
                 self.Tool.touch_record_pos(点击此处继续.record_pos, resolution=self.移动端.resolution, keystr=f"跳过水晶爆炸页面")
                 sleep(10)
             if 存在 or (not initloop and self.触摸对战):  # 可能移动(加速对战)的时候误触了
+                initloop = False
                 # 团队结算画面
                 self.Tool.touch_record_pos(点击此处继续.record_pos, resolution=self.移动端.resolution, keystr=f"点击此处继续+1")
                 sleep(10)
@@ -1803,23 +2106,26 @@ class wzry_task:
                 self.Tool.touch_record_pos(点击此处继续.record_pos, resolution=self.移动端.resolution, keystr=f"点击此处继续+2")
                 sleep(10)
             #
-            # 避免选择英雄等原因导致进入对战页面延迟的问题
-            if initloop:
-                self.无脑移动保护信誉分()
-                if self.判断对战中(处理=self.触摸对战):
-                    initloop = False
-                    continue
+            # 正常路径：结算动画结束后首先点“返回房间”，不经过旧版活动检测。
+            if self.尝试从结算返回():
+                return
             #
-            self.Tool.existsTHENtouch(点击此处继续, f"{fun_name(1)}.点击此处继续")
-            #
-            # 对战结算时的弹窗
+            # 兼容偶发的旧活动/新号提示：只有模板确实命中才点击，未命中的模板静默跳过，
+            # 不再在每局结束时刷一串“NotFound 旧活动名称”的日志。
+            if self.静默点击模板(点击此处继续, "结算界面继续", 阈值=0.80):
+                sleep(3)
             每日任务进展 = Template(r"tpl1703772723321.png", record_pos=(0.004, -0.174), resolution=(960, 540))
-            self.Tool.existsTHENtouch(每日任务进展, "新号每日任务进展", savepos=False)
+            if self.静默点击模板(每日任务进展, "新号每日任务进展", 阈值=0.80):
+                sleep(1)
             确定按钮 = Template(r"tpl1689667950453.png", record_pos=(-0.001, 0.111), resolution=(960, 540))
-            self.Tool.LoopTouch(确定按钮, "回归对战|新赛季|友情币等奖励确定按钮", savepos=False)
-            # 奇怪的结算画面
+            for _ in range(3):
+                if not self.静默点击模板(确定按钮, "活动奖励确定", 阈值=0.80):
+                    break
+                sleep(1)
             金色确定 = Template(r"tpl1694360310806.png", record_pos=(-0.001, 0.117), resolution=(960, 540))
-            self.Tool.existsTHENtouch(金色确定, "金色确定", savepos=False)
+            self.静默点击模板(金色确定, "结算金色确定", 阈值=0.80)
+            if self.尝试从结算返回():
+                return
             #
             # 避免选择英雄等原因导致进入对战页面延迟的问题
             if initloop:
@@ -1830,21 +2136,6 @@ class wzry_task:
             #
             if not self.check_run_status():
                 return
-            # 返回房间/大厅
-            if self.对战结束返回房间:
-                if self.Tool.existsTHENtouch(self.图片.返回房间按钮, "返回房间"):
-                    sleep(10)
-                    # 万一返回房间后来一堆提示
-                    self.网络优化()
-                    if self.判断房间中(处理=False):
-                        return
-            else:
-                if self.Tool.existsTHENtouch(Template(r"tpl1689667243845.png", record_pos=(-0.082, 0.221), resolution=(960, 540), threshold=0.9), "返回大厅"):
-                    sleep(10)
-                    if self.Tool.existsTHENtouch(Template(r"tpl1689667256973.png", record_pos=(0.094, 0.115), resolution=(960, 540)), "确定返回大厅"):
-                        sleep(10)
-                    if self.判断大厅中(acce=False, 检测更新=True):
-                        return
             #
             # 避免选择英雄等原因导致进入对战页面延迟的问题
             if initloop:

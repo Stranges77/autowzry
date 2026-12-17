@@ -257,6 +257,30 @@ QLabel#heroPreview {
 QLabel#configStatus {
     color: #8ea1b6;
 }
+QLabel#toastBanner {
+    background: #172635;
+    border: 1px solid #3a5874;
+    border-radius: 12px;
+    color: #dbeafe;
+    padding: 10px 18px;
+    font-size: 13px;
+    font-weight: 600;
+}
+QLabel#toastBanner[kind="success"] {
+    background: #10261c;
+    border-color: #2d6a4b;
+    color: #bbf7d0;
+}
+QLabel#toastBanner[kind="error"] {
+    background: #2b1c22;
+    border-color: #6b3541;
+    color: #fecdd3;
+}
+QLabel#toastBanner[kind="warning"] {
+    background: #2a2417;
+    border-color: #6b5a2e;
+    color: #fde68a;
+}
 QFrame#sectionCard {
     background: #111c27;
     border: 1px solid #24384b;
@@ -1482,9 +1506,48 @@ class MainWindow(QMainWindow):
         log_layout.addWidget(self.log_view, 1)
         main_layout.addWidget(log_box, 1)
 
+        self._build_toast(central)
         self.setStatusBar(QStatusBar(self))
         self.statusBar().hide()
         self._update_runtime_tooltip()
+
+    def _build_toast(self, parent: QWidget) -> None:
+        """创建不占布局、不阻塞操作的轻量提示条。"""
+        self.toast_label = QLabel(parent)
+        self.toast_label.setObjectName("toastBanner")
+        self.toast_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.toast_label.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, True
+        )
+        self.toast_label.hide()
+        self.toast_timer = QTimer(self)
+        self.toast_timer.setSingleShot(True)
+        self.toast_timer.timeout.connect(self.toast_label.hide)
+
+    def _position_toast(self) -> None:
+        toast = getattr(self, "toast_label", None)
+        central = self.centralWidget()
+        if toast is None or central is None or toast.isHidden():
+            return
+        toast.adjustSize()
+        x = max(16, (central.width() - toast.width()) // 2)
+        y = max(16, central.height() - toast.height() - 28)
+        toast.move(x, y)
+
+    def _show_toast(self, text: str, kind: str = "info", timeout: int = 4200) -> None:
+        toast = getattr(self, "toast_label", None)
+        if toast is None:
+            return
+        toast.setProperty("kind", kind)
+        toast.style().unpolish(toast)
+        toast.style().polish(toast)
+        toast.setText(text)
+        toast.adjustSize()
+        self._position_toast()
+        toast.show()
+        toast.raise_()
+        QTimer.singleShot(0, self._position_toast)
+        self.toast_timer.start(max(800, int(timeout)))
 
     def _connect_signals(self) -> None:
         self.btn_device_chip.clicked.connect(self._toggle_device_panel)
@@ -1822,6 +1885,9 @@ class MainWindow(QMainWindow):
         panel = getattr(self, "device_panel", None)
         if panel is not None and panel.isVisible():
             self._position_device_panel()
+        toast = getattr(self, "toast_label", None)
+        if toast is not None and not toast.isHidden():
+            self._position_toast()
 
     def _set_emulator_state(self, state: str) -> None:
         self._emulator_state = state
@@ -1931,8 +1997,10 @@ class MainWindow(QMainWindow):
             self._adb_manual = False
             self._auto_connect_paused = True
             self._set_emulator_state("paused")
-            self.statusBar().showMessage(
-                f"已断开模拟器连接：{serial}（自动重连已暂停）", 5000
+            self._show_toast(
+                f"已断开 {serial}，自动重连已暂停",
+                "info",
+                3800,
             )
             return
 
@@ -1945,8 +2013,11 @@ class MainWindow(QMainWindow):
             else:
                 self._set_emulator_state("disconnected")
             online = [s for s, st in (devices or []) if st == "device"]
-            self.statusBar().showMessage(
-                f"已刷新设备列表：{len(online)} 台在线" if online else "已刷新设备列表：未检测到在线设备",
+            self._show_toast(
+                f"已刷新设备列表：{len(online)} 台在线"
+                if online
+                else "已刷新设备列表：未检测到在线设备",
+                "info" if online else "warning",
                 3000,
             )
             return
@@ -1960,16 +2031,16 @@ class MainWindow(QMainWindow):
             self._set_emulator_state("paused" if self._auto_connect_paused else "disconnected")
 
         if connected and was_connected is not True and not self._adb_manual:
-            self.statusBar().showMessage(f"检测到模拟器已连接：{serial}", 4000)
+            self._show_toast(f"已连接模拟器：{serial}", "success", 3200)
         if self._adb_manual:
             self._adb_manual = False
             if connected:
-                self.statusBar().showMessage(f"模拟器已连接：{serial}", 4000)
+                self._show_toast(f"已连接模拟器：{serial}", "success", 3200)
             elif not self._auto_connect_paused:
-                QMessageBox.warning(
-                    self,
-                    "连接失败",
-                    f"无法连接模拟器 {serial}。\n请确认 MuMu 模拟器已经启动。\n\n{note or ''}",
+                self._show_toast(
+                    f"未检测到 {serial}，请确认 MuMu 已启动后重试",
+                    "error",
+                    5600,
                 )
 
     def _on_connect_clicked(self) -> None:
@@ -1981,7 +2052,7 @@ class MainWindow(QMainWindow):
     def _connect_selected_device(self) -> None:
         serial = self._current_serial()
         if not serial:
-            QMessageBox.warning(self, "缺少模拟器地址", "请先选择或输入模拟器 ADB 地址。")
+            self._show_toast("请先选择或输入模拟器 ADB 地址", "warning", 4200)
             return
         self._apply_serial(serial)
         self._auto_connect_paused = False
@@ -2025,7 +2096,7 @@ class MainWindow(QMainWindow):
             except RuntimeError:
                 self._screencap_worker = None
         if not self._emulator_connected:
-            QMessageBox.information(self, "未连接模拟器", "请先连接模拟器，再查看画面预览。")
+            self._show_toast("请先连接模拟器，再查看画面预览", "warning", 4200)
             return
         serial = self._current_serial()
         self.btn_preview.setEnabled(False)
@@ -2088,12 +2159,10 @@ class MainWindow(QMainWindow):
             )
             return True
         self._set_emulator_state("paused" if self._auto_connect_paused else "disconnected")
-        QMessageBox.warning(
-            self,
-            "模拟器未连接",
-            f"没有检测到 {serial}。\n"
-            "请先启动 MuMu 模拟器并打开王者荣耀，\n"
-            "然后在顶部选择正确的模拟器并点击“连接模拟器”。",
+        self._show_toast(
+            f"未检测到 {serial}，请先启动 MuMu 并连接模拟器",
+            "error",
+            5600,
         )
         return False
 

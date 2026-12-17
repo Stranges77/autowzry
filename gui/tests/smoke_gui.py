@@ -61,6 +61,8 @@ def main() -> int:
     assert not win.device_combo.isEnabled()
     win.show()
     app.processEvents()
+    assert win.toast_label.isVisible(), "连接成功后的轻量提示没有显示"
+    assert "已连接模拟器" in win.toast_label.text()
 
     # 模拟运行中的日志与状态，检查各个控件不会出错
     parser = LogParser()
@@ -114,6 +116,15 @@ def main() -> int:
     assert win.btn_connect.text() == "连接模拟器"
     assert win.device_combo.isEnabled()
     assert win._auto_connect_paused
+    # 手动连接失败必须使用非阻塞提示，而不是系统模态弹窗
+    win._adb_action_serial = "127.0.0.1:5555"
+    win._adb_manual = True
+    win._auto_connect_paused = False
+    win._on_adb_result(False, "connection refused", "connect", [])
+    app.processEvents()
+    assert win.toast_label.isVisible()
+    assert "未检测到 127.0.0.1:5555" in win.toast_label.text()
+    assert win.toast_label.property("kind") == "error"
     app.processEvents()
     win.close()
     if not ok:
