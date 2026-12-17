@@ -45,6 +45,8 @@ def main() -> int:
     assert win.backup_combo.isEditable(), "备用英雄下拉框不可搜索"
     assert win.backup_combo.itemText(0) == "不设置"
     assert win.backup_combo.findText("云缨") > 0
+    assert win.btn_fallback_settings.text().startswith("备用英雄")
+    assert not win.fallback_panel.isVisible()
     assert (
         win.log_view.lineWrapMode()
         == QPlainTextEdit.LineWrapMode.WidgetWidth
@@ -66,6 +68,12 @@ def main() -> int:
     app.processEvents()
     assert win.toast_label.isVisible(), "连接成功后的轻量提示没有显示"
     assert "已连接模拟器" in win.toast_label.text()
+    win._show_fallback_panel()
+    app.processEvents()
+    assert win.fallback_panel.isVisible(), "备用英雄折叠面板没有展开"
+    assert "仅当目标英雄未能选中" in win.fallback_hint.text()
+    win._hide_fallback_panel()
+    app.processEvents()
 
     # 模拟运行中的日志与状态，检查各个控件不会出错
     parser = LogParser()

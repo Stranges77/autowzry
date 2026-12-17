@@ -206,10 +206,14 @@ QPushButton#connectAction:disabled {
     background: #101923;
     border-color: #1c2a37;
 }
-QFrame#devicePanel {
+QFrame#devicePanel, QFrame#fallbackPanel {
     background: #111c27;
     border: 1px solid #283f54;
     border-radius: 12px;
+}
+QLabel#panelDescription {
+    color: #9fb2c5;
+    font-size: 12px;
 }
 QPushButton#panelClose {
     background: transparent;
@@ -1416,42 +1420,8 @@ class MainWindow(QMainWindow):
         )
         difficulty_field.addWidget(self.difficulty_combo)
 
-        backup_field = QVBoxLayout()
-        backup_field.setSpacing(6)
-        backup_label = QLabel("备用英雄")
-        backup_label.setObjectName("fieldLabel")
-        backup_label.setToolTip("目标英雄连续选择失败时才会启用；可选，默认不设置")
-        backup_field.addWidget(backup_label)
-
-        self.backup_combo = StyledComboBox()
-        self.backup_combo.setEditable(True)
-        self.backup_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.backup_combo.setMaxVisibleItems(5)
-        self.backup_combo.addItems([BACKUP_NONE_LABEL] + list(self.heroes))
-        self.backup_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.backup_combo.setMinimumWidth(180)
-        self.backup_combo.setToolTip(
-            "可选。目标英雄连续选择失败时才改用此英雄；\n"
-            "选择“不设置”则继续使用原来的坐标网格应急兜底。"
-        )
-        if self.backup_combo.lineEdit() is not None:
-            self.backup_combo.lineEdit().setPlaceholderText("不设置（可选）")
-            palette = self.backup_combo.lineEdit().palette()
-            palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#74899e"))
-            self.backup_combo.lineEdit().setPalette(palette)
-        backup_completer = self.backup_combo.completer()
-        if backup_completer is not None:
-            backup_completer.setFilterMode(Qt.MatchFlag.MatchContains)
-            backup_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-            backup_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-            backup_popup = backup_completer.popup()
-            if backup_popup is not None:
-                backup_popup.setItemDelegate(ComboItemDelegate(backup_popup))
-        backup_field.addWidget(self.backup_combo)
-
         config_row.addLayout(difficulty_field, 1)
         config_row.addLayout(hero_field, 1)
-        config_row.addLayout(backup_field, 1)
 
         self.hero_preview = QLabel("无卡片")
         self.hero_preview.setObjectName("heroPreview")
@@ -1469,6 +1439,11 @@ class MainWindow(QMainWindow):
         self.btn_save_config.setToolTip("写入 configs/WZRY.0.运行模式.txt，下一局循环生效")
         self.btn_add_hero = QPushButton("＋ 添加英雄")
         self.btn_add_hero.setToolTip("从截图裁剪新英雄头像并加入英雄卡片库")
+        self.btn_fallback_settings = QPushButton(f"备用英雄 · {BACKUP_NONE_LABEL}")
+        self.btn_fallback_settings.setObjectName("tonal")
+        self.btn_fallback_settings.setToolTip(
+            "配置目标英雄未能选中时启用的备用英雄（正常对局不会切换）"
+        )
         self.config_status = QLabel("已加载当前配置")
         self.config_status.setObjectName("configStatus")
         self.chk_close_game = QCheckBox("停止后关闭游戏")
@@ -1478,11 +1453,71 @@ class MainWindow(QMainWindow):
         )
         save_row.addWidget(self.btn_save_config)
         save_row.addWidget(self.btn_add_hero)
+        save_row.addWidget(self.btn_fallback_settings)
         save_row.addWidget(self.config_status)
         save_row.addStretch(1)
         save_row.addWidget(self.chk_close_game)
         config_layout.addLayout(save_row)
         main_layout.addWidget(config_box)
+
+        # 失败备用英雄折叠面板（低频容错设置，不长期占用主配置行）
+        self.fallback_panel = QFrame(central)
+        self.fallback_panel.setObjectName("fallbackPanel")
+        self.fallback_panel.setFixedWidth(410)
+        fallback_shadow = QGraphicsDropShadowEffect(self.fallback_panel)
+        fallback_shadow.setBlurRadius(28)
+        fallback_shadow.setOffset(0, 8)
+        fallback_shadow.setColor(QColor(0, 0, 0, 160))
+        self.fallback_panel.setGraphicsEffect(fallback_shadow)
+        fallback_layout = QVBoxLayout(self.fallback_panel)
+        fallback_layout.setContentsMargins(14, 12, 14, 12)
+        fallback_layout.setSpacing(10)
+        fallback_header = QHBoxLayout()
+        fallback_header.setSpacing(8)
+        fallback_title = QLabel("目标失败时的备用英雄")
+        fallback_title.setObjectName("sectionTitle")
+        fallback_header.addWidget(fallback_title)
+        fallback_header.addStretch(1)
+        self.btn_close_fallback_panel = QPushButton("✕")
+        self.btn_close_fallback_panel.setObjectName("panelClose")
+        self.btn_close_fallback_panel.setFixedSize(28, 28)
+        self.btn_close_fallback_panel.setToolTip("收起备用英雄设置")
+        fallback_header.addWidget(self.btn_close_fallback_panel)
+        fallback_layout.addLayout(fallback_header)
+
+        self.fallback_hint = QLabel()
+        self.fallback_hint.setObjectName("panelDescription")
+        self.fallback_hint.setWordWrap(True)
+        fallback_layout.addWidget(self.fallback_hint)
+
+        self.backup_combo = StyledComboBox()
+        self.backup_combo.setEditable(True)
+        self.backup_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.backup_combo.setMaxVisibleItems(5)
+        self.backup_combo.addItems([BACKUP_NONE_LABEL] + list(self.heroes))
+        self.backup_combo.setMinimumHeight(36)
+        self.backup_combo.setToolTip(
+            "可选。仅目标英雄未能选中时尝试；正常对局不会切换。"
+        )
+        if self.backup_combo.lineEdit() is not None:
+            self.backup_combo.lineEdit().setPlaceholderText("搜索备用英雄，或选择“不设置”")
+            palette = self.backup_combo.lineEdit().palette()
+            palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#74899e"))
+            self.backup_combo.lineEdit().setPalette(palette)
+        backup_completer = self.backup_combo.completer()
+        if backup_completer is not None:
+            backup_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+            backup_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            backup_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+            backup_popup = backup_completer.popup()
+            if backup_popup is not None:
+                backup_popup.setItemDelegate(ComboItemDelegate(backup_popup))
+        fallback_layout.addWidget(self.backup_combo)
+
+        fallback_note = QLabel("修改后点击“保存配置”，下一局生效。")
+        fallback_note.setObjectName("panelHint")
+        fallback_layout.addWidget(fallback_note)
+        self.fallback_panel.setVisible(False)
 
         # 控制按钮
         controls = QHBoxLayout()
@@ -1600,8 +1635,10 @@ class MainWindow(QMainWindow):
         self.btn_single.clicked.connect(lambda: self._start("single"))
         self.btn_force_stop.clicked.connect(self._on_force_stop)
         self.btn_open_log.clicked.connect(self._on_open_log)
+        self.btn_fallback_settings.clicked.connect(self._toggle_fallback_panel)
+        self.btn_close_fallback_panel.clicked.connect(self._hide_fallback_panel)
         self.hero_combo.currentTextChanged.connect(self._on_hero_changed)
-        self.backup_combo.currentTextChanged.connect(self._on_config_changed)
+        self.backup_combo.currentTextChanged.connect(self._on_backup_changed)
         self.difficulty_combo.currentIndexChanged.connect(self._on_config_changed)
         self.chk_close_game.toggled.connect(self._on_config_changed)
         self.chk_key_only.toggled.connect(self._on_key_only_toggled)
@@ -1633,6 +1670,7 @@ class MainWindow(QMainWindow):
         if backup and self.backup_combo.findText(backup) < 0:
             self.backup_combo.addItem(backup)
         self.backup_combo.setCurrentText(backup or BACKUP_NONE_LABEL)
+        self._update_backup_button()
         idx = self.difficulty_combo.findData(int(settings.get("difficulty", 1)))
         if idx >= 0:
             self.difficulty_combo.setCurrentIndex(idx)
@@ -1656,6 +1694,30 @@ class MainWindow(QMainWindow):
         if not text or text == BACKUP_NONE_LABEL:
             return ""
         return text
+
+    def _update_backup_button(self) -> None:
+        selected = self._selected_backup_hero()
+        if selected:
+            self.btn_fallback_settings.setText(f"备用英雄 · {selected}")
+            hint = (
+                f"仅当目标英雄未能选中时尝试“{selected}”；"
+                "正常对局不会切换英雄。"
+            )
+        else:
+            self.btn_fallback_settings.setText(f"备用英雄 · {BACKUP_NONE_LABEL}")
+            hint = (
+                "仅当目标英雄未能选中时启用；当前未设置，"
+                "选择失败时会使用原坐标网格应急兜底。"
+            )
+        self.fallback_hint.setText(hint)
+
+    def _on_backup_changed(self, _text: str = "") -> None:
+        self._update_backup_button()
+        panel = getattr(self, "fallback_panel", None)
+        if panel is not None and panel.isVisible():
+            self._position_fallback_panel()
+        if not self._loading_config:
+            self._mark_config_dirty()
 
     def _difficulty_label(self, n: int) -> str:
         return difficulty_name(int(n)) or str(int(n))
@@ -1772,6 +1834,7 @@ class MainWindow(QMainWindow):
 
     def _on_add_hero_clicked(self) -> None:
         self._hide_device_panel()
+        self._hide_fallback_panel()
         image_bytes = None
         source = ""
         if self._emulator_connected:
@@ -1822,6 +1885,7 @@ class MainWindow(QMainWindow):
             previous_backup if previous_backup in self.heroes else ""
         )
         self.backup_combo.setCurrentText(backup_target or BACKUP_NONE_LABEL)
+        self._update_backup_button()
         self._loading_config = False
         self._update_hero_preview()
         if select_name:
@@ -1919,46 +1983,117 @@ class MainWindow(QMainWindow):
         self.device_panel.setGeometry(x, y, w, h)
 
     def _show_device_panel(self) -> None:
+        self._hide_fallback_panel()
         self._position_device_panel()
         self.device_panel.show()
         self.device_panel.raise_()
         self._update_device_chip()
-        app = QApplication.instance()
-        if app is not None:
-            app.installEventFilter(self)
+        self._update_overlay_event_filter()
         self._refresh_device_list()
 
     def _hide_device_panel(self) -> None:
         self.device_panel.hide()
         self._update_device_chip()
+        self._update_overlay_event_filter()
+
+    def _toggle_fallback_panel(self) -> None:
+        if self.fallback_panel.isVisible():
+            self._hide_fallback_panel()
+        else:
+            self._show_fallback_panel()
+
+    def _position_fallback_panel(self) -> None:
+        central = self.centralWidget()
+        if central is None:
+            return
+        self.fallback_panel.adjustSize()
+        w = self.fallback_panel.width()
+        h = self.fallback_panel.height()
+        anchor = self.btn_fallback_settings.mapTo(central, QPoint(0, 0))
+        x = anchor.x() + self.btn_fallback_settings.width() - w
+        x = max(8, min(x, max(8, central.width() - w - 8)))
+        above = anchor.y() - h - 8
+        below = anchor.y() + self.btn_fallback_settings.height() + 8
+        if above >= 8:
+            y = above
+        else:
+            y = min(below, max(8, central.height() - h - 8))
+        self.fallback_panel.setGeometry(x, max(8, y), w, h)
+
+    def _show_fallback_panel(self) -> None:
+        if self.device_panel.isVisible():
+            self._hide_device_panel()
+        self._update_backup_button()
+        self._position_fallback_panel()
+        self.fallback_panel.show()
+        self.fallback_panel.raise_()
+        self._update_overlay_event_filter()
+
+    def _hide_fallback_panel(self) -> None:
+        panel = getattr(self, "fallback_panel", None)
+        if panel is not None:
+            panel.hide()
+        self._update_overlay_event_filter()
+
+    def _update_overlay_event_filter(self) -> None:
         app = QApplication.instance()
         if app is not None:
-            app.removeEventFilter(self)
+            device_visible = (
+                getattr(self, "device_panel", None) is not None
+                and self.device_panel.isVisible()
+            )
+            fallback_visible = (
+                getattr(self, "fallback_panel", None) is not None
+                and self.fallback_panel.isVisible()
+            )
+            if device_visible or fallback_visible:
+                app.installEventFilter(self)
+            else:
+                app.removeEventFilter(self)
+
+    @staticmethod
+    def _combo_popup_contains(combo: QComboBox, global_pos: QPoint) -> bool:
+        try:
+            view = combo.view()
+            popup = view.window() if view is not None else None
+            return bool(
+                popup is not None
+                and popup.isVisible()
+                and popup.rect().contains(popup.mapFromGlobal(global_pos))
+            )
+        except Exception:
+            return False
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
-        if self.device_panel.isVisible() and event.type() == QEvent.Type.MouseButtonPress:
+        if event.type() == QEvent.Type.MouseButtonPress:
             try:
                 global_pos = event.globalPosition().toPoint()
             except Exception:
                 global_pos = QPoint(0, 0)
-            inside_panel = self.device_panel.rect().contains(
-                self.device_panel.mapFromGlobal(global_pos)
-            )
-            inside_chip = self.btn_device_chip.rect().contains(
-                self.btn_device_chip.mapFromGlobal(global_pos)
-            )
-            inside_combo_popup = False
-            try:
-                view = self.device_combo.view()
-                popup = view.window() if view is not None else None
-                if popup is not None and popup.isVisible():
-                    inside_combo_popup = popup.rect().contains(
-                        popup.mapFromGlobal(global_pos)
-                    )
-            except Exception:
-                pass
-            if not (inside_panel or inside_chip or inside_combo_popup):
-                self._hide_device_panel()
+            if getattr(self, "device_panel", None) is not None and self.device_panel.isVisible():
+                inside_panel = self.device_panel.rect().contains(
+                    self.device_panel.mapFromGlobal(global_pos)
+                )
+                inside_chip = self.btn_device_chip.rect().contains(
+                    self.btn_device_chip.mapFromGlobal(global_pos)
+                )
+                inside_combo_popup = self._combo_popup_contains(
+                    self.device_combo, global_pos
+                )
+                if not (inside_panel or inside_chip or inside_combo_popup):
+                    self._hide_device_panel()
+            if getattr(self, "fallback_panel", None) is not None and self.fallback_panel.isVisible():
+                inside_panel = self.fallback_panel.rect().contains(
+                    self.fallback_panel.mapFromGlobal(global_pos)
+                )
+                inside_button = self.btn_fallback_settings.rect().contains(
+                    self.btn_fallback_settings.mapFromGlobal(global_pos)
+                )
+                inside_combo_popup = self._combo_popup_contains(
+                    self.backup_combo, global_pos
+                )
+                if not (inside_panel or inside_button or inside_combo_popup):
+                    self._hide_fallback_panel()
         return super().eventFilter(obj, event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802
@@ -1966,6 +2101,9 @@ class MainWindow(QMainWindow):
         panel = getattr(self, "device_panel", None)
         if panel is not None and panel.isVisible():
             self._position_device_panel()
+        fallback_panel = getattr(self, "fallback_panel", None)
+        if fallback_panel is not None and fallback_panel.isVisible():
+            self._position_fallback_panel()
         toast = getattr(self, "toast_label", None)
         if toast is not None and not toast.isHidden():
             self._position_toast()
@@ -2348,6 +2486,7 @@ class MainWindow(QMainWindow):
         if self.runner.is_running():
             return
         self._hide_device_panel()
+        self._hide_fallback_panel()
         if self._close_when_finished:
             self._close_when_finished = False
 

@@ -1258,7 +1258,7 @@ class wzry_task:
                 # 选择备选英雄
                 self.Tool.existsTHENtouch(self.备战英雄线路, "备战英雄线路", savepos=True)
                 self.Tool.existsTHENtouch(self.备战英雄头像, "备战英雄头像", savepos=True)
-        return False
+        return bool(self.判断英雄已选中())
     #
 
     def 英雄卡片文件(self, 英雄名):
@@ -1648,13 +1648,25 @@ class wzry_task:
         return 最佳, 本屏最高分
     #
 
-    def 回到英雄列表顶部(self, 最大滑动=4, 列表区域=(0, 32, 845, 513)):
-        """在选英雄界面把展开后的英雄网格滑回顶部，返回滑完后的 960x540 画面。"""
+    def 回到英雄列表顶部(
+        self,
+        最大滑动=4,
+        列表区域=(0, 32, 845, 513),
+        目标模板列表=None,
+    ):
+        """
+        分路切换后准备重新选择：目标卡片仍在当前屏时直接返回，减少倒计时消耗；
+        不在当前屏时重新展开列表并滑回顶部，返回滑完后的 960x540 画面。
+        """
         import cv2
         实际 = self.截图横屏()
         小屏 = self.转960画面(实际)
         if 小屏 is None:
             return None
+        if 目标模板列表 is not None:
+            当前命中, _ = self.匹配当前屏英雄卡片(小屏, 目标模板列表, 列表区域)
+            if 当前命中 is not None:
+                return 小屏
         # 分路弹窗关闭后，部分版本会把英雄列表收回默认的窄列表；先重新展开，否则根本扫不到目标卡片。
         展开图 = self.载入模板("tpl1689666324375.png", 960)
         if 展开图 is not None:
@@ -1808,11 +1820,6 @@ class wzry_task:
         #    若英雄的"推荐分路"被真人队友抢了, 卡片会变灰 —— 实测变灰的英雄仍然能选,
         #    只是点下去会弹"调整分路", 必须先换一条分路才能选上, 所以这里要重来几轮。
         滑动方向 = "后"   # 先在列表里往后翻; 翻不动了会自动改成往回翻
-        # 有些模式(如自定义房间)进来时可能已经默认选中了英雄, 那样"确定"本来
-        # 就是金色, 不能作为点击后的判断依据 —— 这种情况直接以卡片匹配分数为准。
-        进入时已选中 = self.判断英雄已选中(实际屏幕)
-        if 进入时已选中:
-            TimeECHO("进入选英雄界面时已有英雄被选中, 点击后不再用'确定'按钮颜色判断")
         _最大分路轮次 = max(1, int(最大分路轮次))
         _分路轮次 = 0
         已尝试分路 = set()
@@ -1847,22 +1854,22 @@ class wzry_task:
                     _分路轮次 += 1
                     TimeECHO(f"分路弹窗已处理(第{_分路轮次}轮)")
                     sleep(0.35)
-                    # 换完分路后可能英雄就已经选上了 —— 那就别再点一次(可能把选中点掉)
-                    if 进入时已选中 or self.判断英雄已选中():
-                        TimeECHO(f"换完分路已选中[{英雄名}], 选英雄共耗时{time.time()-t0:.1f}s")
-                        return True
                     if _分路轮次 <= _最大分路轮次:
                         TimeECHO(
-                            f"分路已变更, 回到英雄列表顶部重新选择[{英雄名}]"
+                            f"分路已变更, 重新点击目标英雄[{英雄名}]"
                             f"(第{_分路轮次}/{_最大分路轮次}轮)"
                         )
-                        self.回到英雄列表顶部(列表区域=列表区域)
+                        self.回到英雄列表顶部(
+                            列表区域=列表区域,
+                            目标模板列表=模板列表,
+                        )
                         滑动方向 = "后"
                         _翻页 = 0
                         continue
                     TimeECHO(f"分路冲突处理了{_分路轮次}轮还选不上[{英雄名}]")
                     return 失败兜底()
-                if 进入时已选中 or self.判断英雄已选中():
+                # 只有本次确实点击了目标卡片、没有分路弹窗且金色“确定”出现，才算选中。
+                if self.判断英雄已选中():
                     TimeECHO(f"已选中[{英雄名}], 选英雄共耗时{time.time()-t0:.1f}s")
                     return True
                 TimeECHO(f"点击[{英雄名}]后未检测到已选中, 继续查找")
@@ -2044,9 +2051,11 @@ class wzry_task:
                 self.设置英雄字典()
             # 自定义英雄选择: 卡片模板匹配(抗排序/账号/新英雄插队), 失败自动回退坐标网格
             # 换英雄: 在 WZRY.0.运行模式.txt 写一行 self.刷熟练度英雄 = "英雄名" 即可
-            self.选择英雄_卡片匹配()
-            # 确定英雄后一般要等待队友确定，这需要时间
-            self.Tool.LoopTouch(Template(r"tpl1689666339749.png", record_pos=(0.421, 0.237), resolution=(960, 540)), "确定英雄", loop=6, savepos=False)
+            if self.选择英雄_卡片匹配():
+                # 确定英雄后一般要等待队友确定，这需要时间
+                self.Tool.LoopTouch(Template(r"tpl1689666339749.png", record_pos=(0.421, 0.237), resolution=(960, 540)), "确定英雄", loop=6, savepos=False)
+            else:
+                TimeECHO("未确认目标英雄或备用英雄已选中，不再空等金色确定按钮")
         else:
             # 不选择英雄则多等待一会
             TimeECHO("不选择英雄, 则sleep一会")
@@ -2121,6 +2130,7 @@ class wzry_task:
         for i in range(5):
             self.无脑移动保护信誉分()
         initloop = True
+        上次过渡提示 = 0.0
         while True:
             if not self.check_run_status():
                 return True
@@ -2234,19 +2244,28 @@ class wzry_task:
             if self.判断房间中(处理=False):
                 return
             #
-            self.进入大厅时遇到的复杂的关闭按钮()
             if self.判断大厅中(acce=True):
                 return
             # 健康系统直接重新同步
             if self.健康系统_常用命令():
                 return True
-            # 有时候会偶尔闪退
-            #
+            # 真正的前台/进程异常才按闪退处理；正常结算动画过渡只等待重试。
             if not self.APPOB.前台APP(1):
                 content = "结束人机匹配过程中遇到游戏闪退"
                 self.创建同步文件(content)
                 return
-            self.Tool.existsTHENtouch(self.图片.登录界面开始游戏图标, "结束游戏时闪退了?点击开始游戏按钮")
+            if self.静默点击模板(
+                self.图片.登录界面开始游戏图标,
+                "登录界面开始游戏",
+                阈值=0.86,
+            ):
+                sleep(5)
+                continue
+            now = time.time()
+            if now - 上次过渡提示 >= 20:
+                TimeECHO("结算画面仍在切换，等待后继续识别")
+                上次过渡提示 = now
+            sleep(2)
 
 # 状态判断
     #
