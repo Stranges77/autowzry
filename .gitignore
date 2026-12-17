@@ -1,0 +1,62 @@
+# Python caches and build metadata
+__pycache__/
+*.py[cod]
+*.pyo
+*.egg-info/
+.eggs/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local virtual environments
+.gui-venv/
+.venv/
+venv/
+ENV/
+
+# Build and packaging output (release files belong in GitHub Releases)
+build/
+dist/
+wheels/
+*.whl
+*.zip
+*.tar.gz
+
+# IDE and editor state
+.idea/
+.vscode/
+*.iml
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Runtime logs, screenshots, caches and user statistics
+cap/
+logs/
+runtime/
+result*.txt
+循环统计.txt
+WZRY.*.运行模式.txt
+android.var_dict_*.yaml
+assets/[0-9]*.[0-9]*.dict.yaml
+!assets/960.540.dict.yaml
+gui/gui_error.log
+*.log
+
+# Local machine-specific configuration
+config.*.yaml
+!config.example.yaml
+gui/gui_config.json
+
+# Temporary root screenshots and backups
+/tpl*.png
+*.pngtmp/
+*.bak
+
+# Local secrets
+.env

@@ -1,0 +1,40 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.8"
+      - name: Core tests
+        run: python -B -m unittest gui.tests.test_core
+
+  gui:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install GUI dependencies
+        run: python -m pip install -r gui/requirements.txt
+      - name: GUI unit tests
+        run: python -B -m unittest gui.tests.test_core
+      - name: GUI smoke tests
+        run: |
+          python -B gui/tests/smoke_gui.py
+          python -B gui/tests/smoke_flow.py
+          python -B gui/tests/smoke_popup.py
+          python -B gui/tests/smoke_add_hero.py

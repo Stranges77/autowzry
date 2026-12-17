@@ -1,0 +1,5 @@
+{
+  "python_exe": "python",
+  "adb_exe": "tools/adb/adb.exe",
+  "adb_serial": "127.0.0.1:5555"
+}

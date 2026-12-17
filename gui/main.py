@@ -1,0 +1,2505 @@
+# -*- coding: utf-8 -*-
+"""
+autowzry 可视化启动器（PySide6）。
+
+设计原则：
+  - 不改动 wzry.py 的自动化逻辑；
+  - GUI 用子进程启动原脚本，通过 stdout 实时解析局数/阶段/用时；
+  - 英雄与人机难度写入 WZRY.0.运行模式.txt 末尾的 GUI 管理块（下一局生效）。
+"""
+from __future__ import annotations
+
+import os
+import re
+import sys
+import time
+import traceback
+import io
+from collections import deque
+from pathlib import Path
+from typing import Deque, Dict, List, Optional, Tuple
+
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QThread, QTimer, QUrl, Signal  # noqa: E402
+from PySide6.QtGui import (  # noqa: E402
+    QColor,
+    QDesktopServices,
+    QFont,
+    QFontDatabase,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPalette,
+    QPen,
+    QPixmap,
+    QSyntaxHighlighter,
+    QTextCharFormat,
+    QTextOption,
+)
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QCompleter,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGraphicsDropShadowEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QMainWindow,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSizePolicy,
+    QSpinBox,
+    QStatusBar,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from PIL import Image  # noqa: E402
+
+from gui.config_store import (  # noqa: E402
+    DEFAULT_HERO,
+    DIFFICULTY_OPTIONS,
+    difficulty_name,
+    get_project_root,
+    hero_card_path,
+    load_heroes,
+    load_runtime_paths,
+    read_run_mode,
+    save_runtime_paths,
+    write_run_mode,
+)
+from gui.log_parser import LogParser, RunState, is_key_line, read_stats_file  # noqa: E402
+from gui.hero_library import (  # noqa: E402
+    DuplicateHeroError,
+    HeroLibraryError,
+    clamp_square_box,
+    crop_square,
+    default_crop_size,
+    hero_exists,
+    mean_saturation,
+    open_image_bytes,
+    open_image_file,
+    save_hero_card,
+)
+from gui.runner import (  # noqa: E402
+    ScriptRunner,
+    adb_connect,
+    adb_disconnect,
+    adb_screencap,
+    find_running_script_pids,
+    is_emulator_connected,
+    list_adb_devices,
+)
+
+
+_GUI_ASSETS = Path(__file__).resolve().parent / "assets"
+APP_QSS = """
+QMainWindow#mainWindow, QWidget#root {
+    background: #0b1117;
+}
+QLabel {
+    color: #e8eef5;
+}
+QFrame#headerBar {
+    background: #121e2a;
+    border: 1px solid #273b4e;
+    border-radius: 14px;
+}
+QPushButton#deviceChip {
+    background: #121e2a;
+    border: 1px solid #2f475d;
+    border-radius: 17px;
+    padding: 6px 16px;
+    color: #dbe6f2;
+    font-weight: 600;
+}
+QPushButton#deviceChip:hover {
+    background: #182a3b;
+    border-color: #42698c;
+}
+QPushButton#deviceChip[state="connected"] {
+    color: #86efac;
+    background: #10261c;
+    border-color: #24573f;
+}
+QPushButton#deviceChip[state="disconnected"] {
+    color: #fca5a5;
+    background: #2a1a1f;
+    border-color: #5b2b34;
+}
+QPushButton#deviceChip[state="checking"] {
+    color: #fbbf24;
+    background: #2a2113;
+    border-color: #5b4724;
+}
+QPushButton#deviceChip[state="paused"] {
+    color: #cbd5e1;
+    background: #182532;
+    border-color: #3a4d5f;
+}
+QPushButton#connectAction {
+    background: #2f6feb;
+    border: 1px solid #3b82f6;
+    border-radius: 17px;
+    padding: 6px 16px;
+    color: #ffffff;
+    font-weight: 600;
+}
+QPushButton#connectAction:hover {
+    background: #3b82f6;
+    border-color: #5b9bfa;
+}
+QPushButton#connectAction:pressed {
+    background: #2563eb;
+}
+QPushButton#connectAction[state="connected"] {
+    background: #1b2a39;
+    border-color: #3c566d;
+    color: #dbe6f2;
+}
+QPushButton#connectAction[state="connected"]:hover {
+    background: #24384c;
+    border-color: #4d6d8a;
+}
+QPushButton#connectAction:disabled {
+    color: #576a7c;
+    background: #101923;
+    border-color: #1c2a37;
+}
+QFrame#devicePanel {
+    background: #111c27;
+    border: 1px solid #283f54;
+    border-radius: 12px;
+}
+QPushButton#panelClose {
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: #8ea2b7;
+    padding: 0;
+    font-weight: 700;
+}
+QPushButton#panelClose:hover {
+    background: #1d3042;
+    color: #eef4fa;
+}
+QLabel#panelHint {
+    color: #7f94aa;
+    font-size: 11px;
+}
+QLabel#appTitle {
+    font-size: 23px;
+    font-weight: 700;
+    color: #f4f8fc;
+}
+QLabel#appSubtitle {
+    color: #8fa2b7;
+    font-size: 12px;
+}
+QFrame#card {
+    background: #15222f;
+    border: 1px solid #273b4e;
+    border-radius: 12px;
+}
+QLabel#cardTitle {
+    color: #8ea1b6;
+    font-size: 12px;
+}
+QLabel#cardValue {
+    color: #f4f8fc;
+    font-size: 21px;
+    font-weight: 700;
+}
+QLabel#heroPreview {
+    background: transparent;
+    border: none;
+    color: #6f8296;
+}
+QLabel#configStatus {
+    color: #8ea1b6;
+}
+QFrame#sectionCard {
+    background: #111c27;
+    border: 1px solid #24384b;
+    border-radius: 12px;
+}
+QLabel#sectionTitle {
+    color: #eef4fa;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#sectionHint {
+    color: #7f94aa;
+    font-size: 11px;
+    font-weight: 400;
+}
+QFrame#sectionDivider {
+    background: #223345;
+    border: none;
+}
+QLabel#fieldLabel {
+    color: #92a6ba;
+    font-size: 12px;
+    font-weight: 500;
+}
+QComboBox {
+    combobox-popup: 0;
+    background: #0e1924;
+    border: 1px solid #30465c;
+    border-radius: 9px;
+    padding: 8px 38px 8px 12px;
+    min-height: 24px;
+    color: #eef4fa;
+    selection-background-color: #204466;
+    selection-color: #f5faff;
+}
+QComboBox:hover {
+    background: #112131;
+    border-color: #467fb5;
+}
+QComboBox:focus, QComboBox:on {
+    background: #122435;
+    border-color: #4f8ff7;
+}
+QComboBox:disabled {
+    color: #5d6f80;
+    background: #0d141b;
+    border-color: #1f2c39;
+}
+QComboBox::drop-down {
+    subcontrol-origin: padding;
+    subcontrol-position: top right;
+    width: 32px;
+    border: none;
+    background: transparent;
+}
+QComboBox::down-arrow {
+    image: url("__CHEVRON__");
+    width: 14px;
+    height: 14px;
+}
+QComboBox QLineEdit {
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+    color: #edf3f9;
+    selection-background-color: #2563eb;
+    selection-color: #ffffff;
+}
+QDialog QLineEdit, QDialog QSpinBox {
+    background: #0e1924;
+    border: 1px solid #30465c;
+    border-radius: 8px;
+    padding: 6px 10px;
+    color: #eef4fa;
+    selection-background-color: #2563eb;
+    selection-color: #ffffff;
+    min-height: 24px;
+}
+QDialog QLineEdit:focus, QDialog QSpinBox:focus {
+    border-color: #4f8ff7;
+}
+QComboBoxPrivateContainer {
+    background-color: #0b1117;
+    border: none;
+}
+QComboBox QAbstractItemView, QAbstractItemView {
+    background-color: #142636;
+    border: 1px solid #3a5874;
+    border-radius: 10px;
+    padding: 6px;
+    color: #e6eef6;
+    outline: 0;
+    selection-background-color: #204466;
+    selection-color: #f5faff;
+}
+QAbstractItemView::item {
+    min-height: 25px;
+    padding: 0 10px;
+    margin: 6px;
+    border-radius: 6px;
+    color: #dbe6f2;
+}
+QAbstractItemView::item:hover {
+    background-color: #1c3348;
+}
+QAbstractItemView::item:selected {
+    background-color: #204466;
+    color: #f5faff;
+}
+QListView#comboPopupList {
+    background-color: #142636;
+    border: 1px solid #3a5874;
+    border-radius: 10px;
+    padding: 0;
+    outline: 0;
+    selection-background-color: #204466;
+    selection-color: #f5faff;
+}
+QListView#comboPopupList::item {
+    min-height: 25px;
+    margin: 6px;
+    padding: 0 10px;
+    border-radius: 6px;
+    color: #dbe6f2;
+}
+QListView#comboPopupList::item:hover {
+    background-color: #1c3348;
+}
+QListView#comboPopupList::item:selected {
+    background-color: #204466;
+    color: #f5faff;
+}
+QPushButton {
+    background: #172431;
+    border: 1px solid #30465b;
+    border-radius: 9px;
+    padding: 8px 16px;
+    color: #e8f0f8;
+    font-weight: 600;
+}
+QPushButton:hover {
+    background: #203345;
+    border-color: #3e5b77;
+}
+QPushButton:pressed {
+    background: #14202b;
+}
+QPushButton:disabled {
+    color: #576a7c;
+    background: #101923;
+    border-color: #1c2a37;
+}
+QPushButton#primary {
+    background: #2f6feb;
+    border-color: #3b82f6;
+    color: #ffffff;
+}
+QPushButton#primary:hover {
+    background: #3b82f6;
+}
+QPushButton#primary:pressed {
+    background: #2563eb;
+}
+QPushButton#tonal {
+    background: #1a2f49;
+    border-color: #2e5177;
+    color: #dbeafe;
+}
+QPushButton#tonal:hover {
+    background: #213b59;
+    border-color: #3e6f9f;
+}
+QPushButton#tonal:pressed {
+    background: #16283e;
+}
+QPushButton#warning {
+    background: #2b2213;
+    border-color: #6b5226;
+    color: #fbbf24;
+}
+QPushButton#warning:hover {
+    background: #392d18;
+    border-color: #8a6a30;
+}
+QPushButton#danger {
+    background: #321c22;
+    border-color: #6b2c36;
+    color: #fca5a5;
+}
+QPushButton#danger:hover {
+    background: #42232b;
+    border-color: #8a3845;
+}
+QPushButton#primary:disabled, QPushButton#tonal:disabled,
+QPushButton#warning:disabled, QPushButton#danger:disabled {
+    color: #576a7c;
+    background: #101923;
+    border-color: #1c2a37;
+}
+QPlainTextEdit#logView {
+    background: #0a1118;
+    border: 1px solid #243648;
+    border-radius: 10px;
+    padding: 4px 6px;
+    color: #c8d4e0;
+    selection-background-color: #2563eb;
+}
+QCheckBox {
+    color: #b9c8d7;
+    spacing: 8px;
+}
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #3b5065;
+    border-radius: 5px;
+    background: #0b141c;
+}
+QCheckBox::indicator:hover {
+    border-color: #4f8ff7;
+}
+QCheckBox::indicator:checked {
+    border-color: #2563eb;
+    background: #2563eb;
+    image: url("__CHECK__");
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 3px 2px 3px 0;
+}
+QScrollBar::handle:vertical {
+    background: #2e4154;
+    min-height: 32px;
+    border-radius: 4px;
+}
+QScrollBar::handle:vertical:hover {
+    background: #405a72;
+}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+QStatusBar {
+    color: #8ea1b6;
+    background: #0d151d;
+    border-top: 1px solid #1f2d3a;
+}
+QDialog#previewDialog {
+    background: #0b1117;
+}
+QDialog#addHeroDialog {
+    background: #0b1117;
+}
+QLabel#imagePick {
+    background: #060a0e;
+    border: 1px solid #263b4e;
+    border-radius: 8px;
+    color: #7f94aa;
+}
+QLabel#heroCropPreview {
+    background: #060a0e;
+    border: 1px solid #263b4e;
+    border-radius: 8px;
+    color: #7f94aa;
+}
+QLabel#heroAddHint {
+    color: #8ea2b7;
+    font-size: 12px;
+}
+QLabel#heroAddWarning {
+    color: #fbbf24;
+    font-size: 12px;
+}
+QLabel#previewInfo {
+    color: #a6b8ca;
+    font-size: 12px;
+}
+QLabel#previewImage {
+    background: #060a0e;
+    border: 1px solid #263b4e;
+    border-radius: 8px;
+}
+QToolTip {
+    background: #13202c;
+    color: #e6eef6;
+    border: 1px solid #33495e;
+    padding: 4px 6px;
+}
+""".replace("__CHEVRON__", (_GUI_ASSETS / "chevron-down.svg").as_posix()) \
+   .replace("__CHECK__", (_GUI_ASSETS / "check.svg").as_posix())
+
+
+def fmt_duration(seconds: float) -> str:
+    seconds = int(max(0, seconds))
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h} 小时 {m:02d} 分"
+    return f"{m:02d}:{s:02d}"
+
+
+class StatusCard(QFrame):
+    def __init__(self, title: str, value: str = "--", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("card")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumHeight(78)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 10, 14, 12)
+        layout.setSpacing(2)
+        self.title_label = QLabel(title)
+        self.title_label.setObjectName("cardTitle")
+        self.value_label = QLabel(value)
+        self.value_label.setObjectName("cardValue")
+        self.value_label.setMinimumHeight(28)
+        layout.addWidget(self.title_label)
+        layout.addWidget(self.value_label)
+
+    def set_value(self, text: str, color: Optional[str] = None) -> None:
+        self.value_label.setText(text)
+        self.value_label.setStyleSheet(f"color: {color};" if color else "")
+
+
+class SectionCard(QFrame):
+    """带独立标题行和分隔线的区块卡片，替代 QGroupBox 的粗糙标题。"""
+
+    def __init__(self, title: str, hint: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("sectionCard")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 14)
+        outer.setSpacing(10)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        title_label = QLabel(title)
+        title_label.setObjectName("sectionTitle")
+        header.addWidget(title_label)
+        if hint:
+            hint_label = QLabel(hint)
+            hint_label.setObjectName("sectionHint")
+            header.addWidget(hint_label)
+        header.addStretch(1)
+        outer.addLayout(header)
+        divider = QFrame()
+        divider.setObjectName("sectionDivider")
+        divider.setFixedHeight(1)
+        outer.addWidget(divider)
+        self.content_layout = QVBoxLayout()
+        self.content_layout.setContentsMargins(0, 0, 0, 0)
+        self.content_layout.setSpacing(10)
+        outer.addLayout(self.content_layout)
+
+
+class ComboItemDelegate(QStyledItemDelegate):
+    """OK-Script 风格的下拉项：选中项左侧带一条小强调条。"""
+
+    def paint(self, painter, option, index) -> None:
+        opt = QStyleOptionViewItem(option)
+        selected = bool(opt.state & QStyle.StateFlag.State_Selected)
+        if selected:
+            # 关掉系统主题自带的选中标记，避免重复
+            opt.palette.setColor(QPalette.ColorRole.Accent, Qt.GlobalColor.transparent)
+        super().paint(painter, opt, index)
+        if selected:
+            painter.save()
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor("#5b9bfa"))
+            rect = QRectF(opt.rect)
+            marker = QRectF(
+                rect.left() + 7,
+                rect.top() + (rect.height() - 14) / 2,
+                3,
+                14,
+            )
+            painter.drawRoundedRect(marker, 1.5, 1.5)
+            painter.restore()
+
+
+class StyledComboBox(QComboBox):
+    """Qt 的下拉弹窗外层是私有容器，需要在弹出时单独指定背景。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        view = QListView(self)
+        view.setObjectName("comboPopupList")
+        view.setUniformItemSizes(True)
+        view.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.setView(view)
+        view.setItemDelegate(ComboItemDelegate(view))
+
+    def showPopup(self) -> None:  # noqa: N802
+        super().showPopup()
+        popup = self.view().window() if self.view() is not None else None
+        if popup is not None:
+            popup.setStyleSheet(
+                "QComboBoxPrivateContainer {"
+                " background-color: #0b1117;"
+                " border: none;"
+                "}"
+            )
+            self._place_popup(popup)
+
+    def _place_popup(self, popup) -> None:
+        """下拉列表与输入框之间留出 6px 空隙，避免贴在一起。"""
+        anchor = self.rect().translated(self.mapToGlobal(QPoint(0, 0)))
+        geo = popup.geometry()
+        gap = 6
+        x = anchor.left() + (anchor.width() - geo.width()) // 2
+        y = geo.top()
+        if geo.top() >= anchor.bottom():
+            y = anchor.bottom() + 1 + gap
+        elif geo.bottom() <= anchor.top():
+            y = anchor.top() - geo.height() - gap
+        screen = self.screen().availableGeometry() if self.screen() is not None else None
+        if screen is not None:
+            x = max(screen.left(), min(x, screen.right() - geo.width() + 1))
+            y = max(screen.top(), min(y, screen.bottom() - geo.height() + 1))
+        popup.setGeometry(x, y, geo.width(), geo.height())
+
+
+class LogHighlighter(QSyntaxHighlighter):
+    def __init__(self, document):
+        super().__init__(document)
+        self.rules: List[Tuple[re.Pattern, QTextCharFormat]] = []
+        specs = [
+            (r"第\s*\d+\s*局\s*开始", "#4ade80", True),
+            (r"第\s*\d+\s*局\s*结束", "#60a5fa", True),
+            (r"已选中\[", "#86efac", False),
+            (r"匹配到\[", "#93c5fd", False),
+            (r"闪退|Traceback|Error in single_execute|超时|失败", "#f87171", True),
+            (r"\[GUI\]", "#fbbf24", False),
+        ]
+        for pattern, color, bold in specs:
+            fmt = QTextCharFormat()
+            fmt.setForeground(QColor(color))
+            if bold:
+                fmt.setFontWeight(QFont.Weight.Bold)
+            self.rules.append((re.compile(pattern), fmt))
+
+    def highlightBlock(self, text: str) -> None:
+        for rx, fmt in self.rules:
+            for match in rx.finditer(text):
+                self.setFormat(match.start(), match.end() - match.start(), fmt)
+
+
+class Bridge(QObject):
+    line = Signal(str)
+    state = Signal(object)
+    finished = Signal(int)
+
+
+class AdbWorker(QThread):
+    result = Signal(bool, str, str, object)
+
+    def __init__(self, adb_exe: str, serial: str, action: str = "check", parent=None):
+        super().__init__(parent)
+        self.adb_exe = adb_exe
+        self.serial = serial
+        self.action = action
+
+    def run(self) -> None:
+        note = ""
+        if self.action == "disconnect":
+            _, note = adb_disconnect(self.adb_exe, self.serial, timeout=5.0)
+            connected = False
+        else:
+            if self.action == "connect":
+                _, note = adb_connect(self.adb_exe, self.serial, timeout=8.0)
+                if note:
+                    time.sleep(0.4)
+            connected = is_emulator_connected(self.adb_exe, self.serial, timeout=4.0)
+        devices = list_adb_devices(self.adb_exe, timeout=4.0)
+        self.result.emit(bool(connected), note, self.action, devices)
+
+
+class ScreencapWorker(QThread):
+    result = Signal(bool, bytes, str, str)
+
+    def __init__(self, adb_exe: str, serial: str, parent=None):
+        super().__init__(parent)
+        self.adb_exe = adb_exe
+        self.serial = serial
+
+    def run(self) -> None:
+        ok, data, err = adb_screencap(self.adb_exe, self.serial)
+        self.result.emit(ok, data, err, self.serial)
+
+
+class PreviewDialog(QDialog):
+    """显示选中模拟器的实时截图，便于多开时确认有没有连错。"""
+
+    def __init__(self, serial: str, pixmap: QPixmap, parent=None):
+        super().__init__(parent)
+        self.setObjectName("previewDialog")
+        self.setWindowTitle(f"模拟器画面预览 · {serial}")
+        self.setModal(False)
+        self.resize(860, 560)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(10)
+        info = QLabel(
+            f"{serial}    ·    {pixmap.width()} × {pixmap.height()}    ·    请确认这是要运行脚本的模拟器"
+        )
+        info.setObjectName("previewInfo")
+        layout.addWidget(info)
+        self.image_label = QLabel()
+        self.image_label.setObjectName("previewImage")
+        self.image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.image_label.setMinimumSize(600, 338)
+        self.image_label.setPixmap(
+            pixmap.scaled(
+                800,
+                450,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+        layout.addWidget(self.image_label, 1)
+        bottom = QHBoxLayout()
+        bottom.addStretch(1)
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(self.close)
+        bottom.addWidget(close_btn)
+        layout.addLayout(bottom)
+
+
+class ImagePickLabel(QLabel):
+    """显示截图并在点击时回传原始图片坐标。"""
+
+    clicked = Signal(int, int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("imagePick")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setCursor(Qt.CursorShape.CrossCursor)
+        self.setMinimumSize(620, 340)
+        self._orig_size = (1, 1)
+        self._crop_box = None
+
+    def set_display_pixmap(self, pixmap: QPixmap, orig_w: int, orig_h: int) -> None:
+        self._orig_size = (max(1, orig_w), max(1, orig_h))
+        self._crop_box = None
+        self.setFixedSize(pixmap.width(), pixmap.height())
+        self.setPixmap(pixmap)
+
+    def set_crop_box(self, box) -> None:
+        self._crop_box = box
+        self.update()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802
+        pm = self.pixmap()
+        if pm is None or pm.isNull():
+            return
+        sx = pm.width() / float(self._orig_size[0])
+        sy = pm.height() / float(self._orig_size[1])
+        x = int(event.position().x() / max(sx, 1e-6))
+        y = int(event.position().y() / max(sy, 1e-6))
+        x = max(0, min(x, self._orig_size[0] - 1))
+        y = max(0, min(y, self._orig_size[1] - 1))
+        self.clicked.emit(x, y)
+
+    def paintEvent(self, event) -> None:  # noqa: N802
+        super().paintEvent(event)
+        if self._crop_box is None:
+            return
+        pm = self.pixmap()
+        if pm is None or pm.isNull():
+            return
+        sx = pm.width() / float(self._orig_size[0])
+        sy = pm.height() / float(self._orig_size[1])
+        x1, y1, x2, y2 = self._crop_box
+        rect = QRectF(x1 * sx, y1 * sy, (x2 - x1) * sx, (y2 - y1) * sy)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor("#5b9bfa"), 2))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(rect)
+        painter.end()
+
+
+class AddHeroDialog(QDialog):
+    """从当前模拟器截图或本地截图裁剪新英雄头像，并写入卡片库。"""
+
+    def __init__(
+        self,
+        project_root: Path,
+        initial_image_bytes: Optional[bytes] = None,
+        source_label: str = "",
+        adb_exe: str = "",
+        serial: str = "",
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.project_root = Path(project_root)
+        self.adb_exe = adb_exe
+        self.serial = serial
+        self.added_name: Optional[str] = None
+        self.saved_warning = ""
+        self._image = None
+        self._crop_box = None
+        self._click_point = None
+        self._source = ""
+
+        self.setObjectName("addHeroDialog")
+        self.setWindowTitle("添加英雄卡片")
+        self.setModal(True)
+        self.resize(860, 720)
+        self.setMinimumSize(760, 620)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        hint = QLabel(
+            "在截图上点击新英雄的方形头像；请使用未选中、未变灰、没有战力/熟练度条幅的英雄卡片。"
+        )
+        hint.setObjectName("heroAddHint")
+        hint.setWordWrap(True)
+        root.addWidget(hint)
+
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.btn_capture = QPushButton("从模拟器重新截图")
+        self.btn_capture.setEnabled(bool(self.adb_exe and self.serial))
+        self.btn_capture.setToolTip("从当前选择的模拟器抓取一张 1920×1080 截图")
+        self.btn_choose = QPushButton("选择本地截图…")
+        self.source_label = QLabel("")
+        self.source_label.setObjectName("heroAddHint")
+        toolbar.addWidget(self.btn_capture)
+        toolbar.addWidget(self.btn_choose)
+        toolbar.addWidget(self.source_label, 1)
+        root.addLayout(toolbar)
+
+        self.image_label = ImagePickLabel()
+        self.image_label.setText("请选择截图，或从模拟器重新截图")
+        image_row = QHBoxLayout()
+        image_row.addStretch(1)
+        image_row.addWidget(self.image_label)
+        image_row.addStretch(1)
+        root.addLayout(image_row, 1)
+
+        options = QHBoxLayout()
+        options.setSpacing(10)
+        options.addWidget(QLabel("英雄名"))
+        self.name_edit = QLineEdit()
+        self.name_edit.setPlaceholderText("例如：朵莉亚")
+        self.name_edit.setMaxLength(20)
+        self.name_edit.setMinimumWidth(220)
+        options.addWidget(self.name_edit)
+        options.addSpacing(12)
+        options.addWidget(QLabel("头像边长"))
+        self.size_spin = QSpinBox()
+        self.size_spin.setRange(24, 600)
+        self.size_spin.setSuffix(" px")
+        self.size_spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
+        self.size_spin.setFixedWidth(100)
+        self.size_spin.setValue(152)
+        options.addWidget(self.size_spin)
+        options.addStretch(1)
+        self.crop_preview = QLabel("预览")
+        self.crop_preview.setObjectName("heroCropPreview")
+        self.crop_preview.setFixedSize(96, 96)
+        self.crop_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        options.addWidget(self.crop_preview)
+        root.addLayout(options)
+
+        self.warning_label = QLabel("")
+        self.warning_label.setObjectName("heroAddWarning")
+        self.warning_label.setWordWrap(True)
+        root.addWidget(self.warning_label)
+
+        bottom = QHBoxLayout()
+        bottom.setSpacing(10)
+        self.path_label = QLabel("")
+        self.path_label.setObjectName("heroAddHint")
+        bottom.addWidget(self.path_label, 1)
+        self.btn_cancel = QPushButton("取消")
+        self.btn_save = QPushButton("保存到英雄库")
+        self.btn_save.setObjectName("primary")
+        bottom.addWidget(self.btn_cancel)
+        bottom.addWidget(self.btn_save)
+        root.addLayout(bottom)
+
+        self.btn_capture.clicked.connect(self._capture_emulator)
+        self.btn_choose.clicked.connect(self._choose_file)
+        self.btn_cancel.clicked.connect(self.reject)
+        self.btn_save.clicked.connect(self._on_save)
+        self.image_label.clicked.connect(self._on_image_clicked)
+        self.size_spin.valueChanged.connect(self._on_size_changed)
+        self.name_edit.textChanged.connect(self._update_path_label)
+
+        if initial_image_bytes:
+            self._load_image_bytes(initial_image_bytes, source_label or "模拟器截图")
+
+    # ------------------------------------------------------------ image load
+    def _load_image_bytes(self, data: bytes, source: str) -> None:
+        try:
+            image = open_image_bytes(data)
+        except Exception as exc:
+            QMessageBox.warning(self, "图片无法识别", f"无法解析截图：{exc}")
+            return
+        self._set_image(image, source)
+
+    def _set_image(self, image, source: str) -> None:
+        self._image = image
+        self._source = source
+        self._crop_box = None
+        self._click_point = None
+        w, h = image.width, image.height
+        max_w, max_h = 780, 400
+        scale = min(max_w / float(w), max_h / float(h), 2.0)
+        display_w = max(1, int(round(w * scale)))
+        display_h = max(1, int(round(h * scale)))
+        rgb = image.tobytes()
+        qimg = QImage(
+            rgb,
+            w,
+            h,
+            w * 3,
+            QImage.Format.Format_RGB888,
+        ).copy()
+        pixmap = QPixmap.fromImage(qimg).scaled(
+            display_w,
+            display_h,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.image_label.set_display_pixmap(pixmap, w, h)
+        self.source_label.setText(f"来源：{source}（{w} × {h}）")
+        size = default_crop_size(w, h)
+        self.size_spin.blockSignals(True)
+        self.size_spin.setRange(24, max(24, min(600, min(w, h))))
+        self.size_spin.setValue(max(24, min(size, min(w, h))))
+        self.size_spin.blockSignals(False)
+        self.crop_preview.setPixmap(QPixmap())
+        self.crop_preview.setText("预览")
+        self.warning_label.setText("")
+        # 已经是小尺寸方形头像时，直接选中整张图
+        if w == h and w <= 300:
+            size = min(600, w)
+            self.size_spin.blockSignals(True)
+            self.size_spin.setValue(size)
+            self.size_spin.blockSignals(False)
+            self._set_crop_box((0, 0, w, h))
+        else:
+            self._update_path_label()
+
+    def _capture_emulator(self) -> None:
+        if not self.adb_exe or not self.serial:
+            QMessageBox.warning(self, "无法截图", "当前没有可用的模拟器连接。")
+            return
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, data, err = adb_screencap(self.adb_exe, self.serial)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not ok:
+            QMessageBox.warning(
+                self, "模拟器截图失败", f"无法获取 {self.serial} 的画面。\n{err or ''}"
+            )
+            return
+        self._load_image_bytes(data, f"模拟器 {self.serial}")
+
+    def _choose_file(self) -> None:
+        start_dir = self.project_root / "cap"
+        if not start_dir.is_dir():
+            start_dir = self.project_root
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "选择英雄列表截图",
+            str(start_dir),
+            "图片 (*.png *.jpg *.jpeg *.bmp);;所有文件 (*)",
+        )
+        if not path:
+            return
+        try:
+            image = open_image_file(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "图片无法读取", str(exc))
+            return
+        self._set_image(image, Path(path).name)
+
+    # ------------------------------------------------------------ crop logic
+    def _on_image_clicked(self, x: int, y: int) -> None:
+        if self._image is None:
+            return
+        self._click_point = (x, y)
+        box = clamp_square_box(
+            x,
+            y,
+            self.size_spin.value(),
+            self._image.width,
+            self._image.height,
+        )
+        self._set_crop_box(box)
+
+    def _on_size_changed(self, _value: int) -> None:
+        if self._image is None:
+            return
+        center = self._click_point
+        if center is None and self._crop_box is not None:
+            x1, y1, x2, y2 = self._crop_box
+            center = ((x1 + x2) / 2.0, (y1 + y2) / 2.0)
+        if center is None:
+            return
+        box = clamp_square_box(
+            center[0],
+            center[1],
+            self.size_spin.value(),
+            self._image.width,
+            self._image.height,
+        )
+        self._set_crop_box(box)
+
+    def _set_crop_box(self, box) -> None:
+        self._crop_box = box
+        self.image_label.set_crop_box(box)
+        self._update_preview()
+
+    def _update_preview(self) -> None:
+        if self._image is None or self._crop_box is None:
+            self.crop_preview.setPixmap(QPixmap())
+            self.crop_preview.setText("预览")
+            self.warning_label.setText("")
+            self._update_path_label()
+            return
+        crop = crop_square(self._image, self._crop_box)
+        preview = crop.resize((84, 84), Image.Resampling.LANCZOS)
+        qimg = QImage(
+            preview.tobytes(),
+            preview.width,
+            preview.height,
+            preview.width * 3,
+            QImage.Format.Format_RGB888,
+        ).copy()
+        self.crop_preview.setPixmap(QPixmap.fromImage(qimg))
+        self.crop_preview.setText("")
+        saturation = mean_saturation(crop)
+        if saturation < 40.0:
+            self.warning_label.setText(
+                "提示：当前裁剪区域颜色偏灰，可能选到了已选中/变灰状态的英雄，请确认。"
+            )
+        else:
+            self.warning_label.setText("")
+        self._update_path_label()
+
+    def _update_path_label(self, *_args) -> None:
+        name = self.name_edit.text().strip()
+        if name:
+            self.path_label.setText(f"将保存为 assets/hero_{name}.png")
+        elif self._crop_box is not None:
+            self.path_label.setText("请在右上角输入英雄名")
+        else:
+            self.path_label.setText("请先在截图上点击新英雄头像")
+
+    def _on_save(self) -> None:
+        if self._image is None:
+            QMessageBox.warning(self, "还没有截图", "请先截图或选择一张英雄列表截图。")
+            return
+        if self._crop_box is None:
+            QMessageBox.information(self, "还没有选择头像", "请在截图上点击新英雄的方形头像。")
+            return
+        name = self.name_edit.text().strip()
+        if not name:
+            QMessageBox.warning(self, "缺少英雄名", "请输入英雄名，名称要与游戏内一致。")
+            self.name_edit.setFocus()
+            return
+
+        overwrite = False
+        if hero_exists(name, self.project_root):
+            ans = QMessageBox.question(
+                self,
+                "覆盖英雄卡片",
+                f"英雄“{name}”已经存在，是否覆盖它的头像卡片？",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+            overwrite = True
+
+        try:
+            crop = crop_square(self._image, self._crop_box)
+            result = save_hero_card(
+                name,
+                crop,
+                project_root=self.project_root,
+                overwrite=overwrite,
+                source=self._source or "gui",
+            )
+        except DuplicateHeroError as exc:
+            QMessageBox.warning(self, "英雄已存在", str(exc))
+            return
+        except (HeroLibraryError, OSError) as exc:
+            QMessageBox.warning(self, "保存失败", str(exc))
+            return
+        self.added_name = result["name"]
+        self.saved_warning = result.get("warning", "")
+        self.accept()
+
+
+class MainWindow(QMainWindow):
+    def __init__(self, auto_check_adb: bool = True, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setObjectName("mainWindow")
+        self.setWindowTitle("autowzry · 王者荣耀刷熟练度")
+        self.resize(1180, 800)
+        self.setMinimumSize(980, 680)
+
+        self.project_root = get_project_root()
+        self.runtime = load_runtime_paths(self.project_root, save=True)
+        self.heroes = load_heroes(self.project_root)
+
+        self._log_lines: Deque[Tuple[bool, str]] = deque(maxlen=2000)
+        self._state = RunState()
+        self._parser = LogParser()
+        self._running_mode: Optional[str] = None
+        self._session_start_mono: Optional[float] = None
+        self._session_frozen: Optional[float] = None
+        self._session_start_wall: Optional[float] = None
+        self._close_when_finished = False
+        self._stop_after_requested = False
+        self._loading_config = True
+        self._stats: Dict[str, object] = {}
+        self._stats_mtime = 0.0
+        self._adb_worker: Optional[AdbWorker] = None
+        self._adb_manual = False
+        self._adb_action_serial = ""
+        self._emulator_connected: Optional[bool] = None
+        self._emulator_state = "checking"
+        self._auto_connect_paused = False
+        self._screencap_worker: Optional[ScreencapWorker] = None
+
+        self._build_ui()
+        self._connect_signals()
+        self._load_config_into_ui()
+        self._init_runner()
+        self._init_timers()
+        self._set_running_ui(False)
+        self._apply_state_to_ui(self._state)
+
+        if auto_check_adb:
+            # 界面先显示出来，再在后台自动尝试连接/检测模拟器
+            self._refresh_emulator(do_connect=True, manual=False)
+        else:
+            self._set_emulator_state("disconnected")
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self) -> None:
+        central = QWidget()
+        central.setObjectName("root")
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(16, 14, 16, 10)
+        main_layout.setSpacing(12)
+
+        # 顶部栏
+        header = QFrame()
+        header.setObjectName("headerBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(16, 10, 16, 10)
+        title_box = QVBoxLayout()
+        title_box.setSpacing(0)
+        title = QLabel("autowzry")
+        title.setObjectName("appTitle")
+        subtitle = QLabel("王者荣耀刷熟练度 · 可视化启动器")
+        subtitle.setObjectName("appSubtitle")
+        title_box.addWidget(title)
+        title_box.addWidget(subtitle)
+        header_layout.addLayout(title_box)
+        header_layout.addStretch(1)
+        self.btn_device_chip = QPushButton("● 检测中…  ▾")
+        self.btn_device_chip.setObjectName("deviceChip")
+        self.btn_device_chip.setMinimumHeight(34)
+        self.btn_device_chip.setMinimumWidth(220)
+        self.btn_device_chip.setToolTip("点击展开模拟器连接设置")
+        self.btn_device_chip.setCursor(Qt.CursorShape.PointingHandCursor)
+        header_layout.addWidget(self.btn_device_chip)
+        self.btn_connect = QPushButton("连接模拟器")
+        self.btn_connect.setObjectName("connectAction")
+        self.btn_connect.setMinimumHeight(34)
+        self.btn_connect.setMinimumWidth(112)
+        self.btn_connect.setCursor(Qt.CursorShape.PointingHandCursor)
+        header_layout.addSpacing(8)
+        header_layout.addWidget(self.btn_connect)
+        main_layout.addWidget(header)
+
+        # 模拟器设备面板（默认折叠，点击右上角设备胶囊后展开）
+        self.device_panel = QFrame(central)
+        self.device_panel.setObjectName("devicePanel")
+        self.device_panel.setFixedWidth(440)
+        shadow = QGraphicsDropShadowEffect(self.device_panel)
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 8)
+        shadow.setColor(QColor(0, 0, 0, 160))
+        self.device_panel.setGraphicsEffect(shadow)
+        device_panel_layout = QVBoxLayout(self.device_panel)
+        device_panel_layout.setContentsMargins(14, 12, 14, 12)
+        device_panel_layout.setSpacing(10)
+        device_header = QHBoxLayout()
+        device_header.setSpacing(8)
+        device_title = QLabel("模拟器连接")
+        device_title.setObjectName("sectionTitle")
+        device_header.addWidget(device_title)
+        self.emulator_chip = QLabel("● 检测中…")
+        self.emulator_chip.setMinimumHeight(26)
+        self.emulator_chip.setStyleSheet(
+            "color: #fbbf24; background: #2b2213; border: 1px solid #6b5226;"
+            "border-radius: 12px; padding: 4px 10px; font-weight: 600;"
+        )
+        device_header.addWidget(self.emulator_chip)
+        device_header.addStretch(1)
+        self.btn_close_device_panel = QPushButton("✕")
+        self.btn_close_device_panel.setObjectName("panelClose")
+        self.btn_close_device_panel.setFixedSize(28, 28)
+        self.btn_close_device_panel.setToolTip("收起模拟器连接面板")
+        device_header.addWidget(self.btn_close_device_panel)
+        device_panel_layout.addLayout(device_header)
+
+        device_row = QHBoxLayout()
+        device_row.setSpacing(8)
+        self.device_combo = StyledComboBox()
+        self.device_combo.setEditable(True)
+        self.device_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.device_combo.setMaxVisibleItems(8)
+        self.device_combo.setMinimumWidth(220)
+        self.device_combo.setEditText(self.runtime.get("adb_serial", "127.0.0.1:5555"))
+        self.device_combo.setToolTip(
+            "选择或输入模拟器 ADB 地址（如 127.0.0.1:5555）；多开时会列出所有已连接设备"
+        )
+        if self.device_combo.lineEdit() is not None:
+            self.device_combo.lineEdit().setPlaceholderText("127.0.0.1:5555")
+        self.btn_refresh_devices = QPushButton("刷新")
+        self.btn_refresh_devices.setMinimumHeight(34)
+        self.btn_refresh_devices.setFixedWidth(58)
+        self.btn_refresh_devices.setToolTip("刷新 adb devices 列表")
+        device_row.addWidget(self.device_combo, 1)
+        device_row.addWidget(self.btn_refresh_devices)
+        device_panel_layout.addLayout(device_row)
+
+        self.btn_preview = QPushButton("画面预览")
+        self.btn_preview.setMinimumHeight(34)
+        self.btn_preview.setMinimumWidth(96)
+        self.btn_preview.setToolTip("截取当前模拟器的画面，多开时确认是否连到正确的模拟器")
+        device_footer = QHBoxLayout()
+        device_footer.setSpacing(10)
+        device_hint = QLabel("多开模拟器时，请先在上方选择设备，再点“画面预览”确认画面是否正确。")
+        device_hint.setObjectName("panelHint")
+        device_hint.setWordWrap(True)
+        device_footer.addWidget(device_hint, 1)
+        device_footer.addWidget(self.btn_preview)
+        device_panel_layout.addLayout(device_footer)
+        self.device_panel.setVisible(False)
+
+        # 状态卡片
+        cards_grid = QGridLayout()
+        cards_grid.setHorizontalSpacing(12)
+        cards_grid.setVerticalSpacing(12)
+        self.card_game = StatusCard("当前局数", "未开始")
+        self.card_phase = StatusCard("当前阶段", "未运行")
+        self.card_session = StatusCard("本次启动已运行", "--:--")
+        self.card_game_time = StatusCard("本局已用时", "--:--")
+        self.card_done = StatusCard("已打局数", "0 局")
+        self.card_avg = StatusCard("平均每局", "--")
+        cards = [
+            self.card_game,
+            self.card_phase,
+            self.card_session,
+            self.card_game_time,
+            self.card_done,
+            self.card_avg,
+        ]
+        for i, card in enumerate(cards):
+            cards_grid.addWidget(card, i // 3, i % 3)
+        main_layout.addLayout(cards_grid)
+
+        # 配置区
+        config_box = SectionCard("配置", "修改后下一局生效")
+        config_layout = config_box.content_layout
+        config_row = QHBoxLayout()
+        config_row.setSpacing(20)
+
+        hero_field = QVBoxLayout()
+        hero_field.setSpacing(6)
+        hero_label = QLabel("目标英雄")
+        hero_label.setObjectName("fieldLabel")
+        hero_field.addWidget(hero_label)
+
+        self.hero_combo = StyledComboBox()
+        self.hero_combo.setEditable(True)
+        self.hero_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.hero_combo.setMaxVisibleItems(5)
+        self.hero_combo.addItems(self.heroes)
+        self.hero_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.hero_combo.setMinimumWidth(200)
+        self.hero_combo.setToolTip("从卡片库选择英雄，或直接输入英雄名搜索")
+        if self.hero_combo.lineEdit() is not None:
+            self.hero_combo.lineEdit().setPlaceholderText("输入英雄名搜索（如：云缨）")
+            palette = self.hero_combo.lineEdit().palette()
+            palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#74899e"))
+            self.hero_combo.lineEdit().setPalette(palette)
+        completer = self.hero_combo.completer()
+        if completer is not None:
+            completer.setFilterMode(Qt.MatchFlag.MatchContains)
+            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+            popup = completer.popup()
+            if popup is not None:
+                popup.setItemDelegate(ComboItemDelegate(popup))
+        hero_field.addWidget(self.hero_combo)
+
+        difficulty_field = QVBoxLayout()
+        difficulty_field.setSpacing(6)
+        difficulty_label = QLabel("人机难度")
+        difficulty_label.setObjectName("fieldLabel")
+        difficulty_field.addWidget(difficulty_label)
+
+        self.difficulty_combo = StyledComboBox()
+        for num, name in DIFFICULTY_OPTIONS:
+            self.difficulty_combo.addItem(name, num)
+        self.difficulty_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.difficulty_combo.setMinimumWidth(200)
+        self.difficulty_combo.setToolTip(
+            "倔强青铜（默认，最快） / 荣耀黄金 / 永恒钻石 / 至尊星耀 / 最终试炼"
+        )
+        difficulty_field.addWidget(self.difficulty_combo)
+        config_row.addLayout(difficulty_field, 1)
+        config_row.addLayout(hero_field, 1)
+
+        self.hero_preview = QLabel("无卡片")
+        self.hero_preview.setObjectName("heroPreview")
+        self.hero_preview.setFixedSize(68, 68)
+        self.hero_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        config_row.addWidget(
+            self.hero_preview, 0, Qt.AlignmentFlag.AlignVCenter
+        )
+        config_layout.addLayout(config_row)
+
+        save_row = QHBoxLayout()
+        save_row.setSpacing(12)
+        self.btn_save_config = QPushButton("保存配置")
+        self.btn_save_config.setObjectName("tonal")
+        self.btn_save_config.setToolTip("写入 WZRY.0.运行模式.txt，下一局循环生效")
+        self.btn_add_hero = QPushButton("＋ 添加英雄")
+        self.btn_add_hero.setToolTip("从截图裁剪新英雄头像并加入英雄卡片库")
+        self.config_status = QLabel("已加载当前配置")
+        self.config_status.setObjectName("configStatus")
+        self.chk_close_game = QCheckBox("停止后关闭游戏")
+        self.chk_close_game.setToolTip(
+            "未勾选：打完本局后只退出脚本，保留王者荣耀当前画面\n"
+            "勾选：退出脚本时同时关闭游戏并断开设备"
+        )
+        save_row.addWidget(self.btn_save_config)
+        save_row.addWidget(self.btn_add_hero)
+        save_row.addWidget(self.config_status)
+        save_row.addStretch(1)
+        save_row.addWidget(self.chk_close_game)
+        config_layout.addLayout(save_row)
+        main_layout.addWidget(config_box)
+
+        # 控制按钮
+        controls = QHBoxLayout()
+        controls.setSpacing(10)
+        self.btn_main = QPushButton("▶ 开始循环")
+        self.btn_main.setObjectName("primary")
+        self.btn_main.setToolTip("启动 python wzry.py config.win.yaml，循环刷熟练度")
+        self.btn_single = QPushButton("▶ 只跑一局")
+        self.btn_single.setObjectName("tonal")
+        self.btn_single.setToolTip("启动 python tools/run_one_match.py，只打一局")
+        self.btn_force_stop = QPushButton("✕ 强制停止")
+        self.btn_force_stop.setObjectName("danger")
+        self.btn_force_stop.setToolTip("立即终止本 GUI 启动的脚本并清理 ADB 端口转发")
+        for btn in (self.btn_main, self.btn_single, self.btn_force_stop):
+            btn.setMinimumHeight(42)
+            btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        controls.addWidget(self.btn_main, 2)
+        controls.addWidget(self.btn_single, 1)
+        controls.addWidget(self.btn_force_stop, 1)
+        main_layout.addLayout(controls)
+
+        # 日志区
+        log_box = SectionCard("实时日志", "最近 2000 行 · 支持关键行过滤")
+        log_layout = log_box.content_layout
+        log_layout.setSpacing(8)
+        log_bar = QHBoxLayout()
+        self.chk_key_only = QCheckBox("只看关键行")
+        self.chk_key_only.setToolTip("隐藏大量寻找/匹配过程日志，只显示局数、选英雄、对局、结算等关键行")
+        self.chk_autoscroll = QCheckBox("自动滚动")
+        self.chk_autoscroll.setChecked(True)
+        self.chk_autoscroll.setToolTip("日志更新时自动滚到最底部")
+        self.btn_open_log = QPushButton("打开日志文件")
+        self.btn_open_log.setMinimumHeight(30)
+        log_bar.addWidget(self.chk_key_only)
+        log_bar.addWidget(self.chk_autoscroll)
+        log_bar.addStretch(1)
+        log_bar.addWidget(self.btn_open_log)
+        log_layout.addLayout(log_bar)
+
+        self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("logView")
+        self.log_view.setReadOnly(True)
+        self.log_view.setMaximumBlockCount(2000)
+        # 长 Traceback/命令参数较多时在框内自动折行，不产生底部横向滚动条。
+        self.log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+        self.log_view.setWordWrapMode(QTextOption.WrapMode.WrapAnywhere)
+        self.log_view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.log_view.setPlaceholderText(
+            "点击“开始循环”或“只跑一局”后，这里会实时显示脚本日志…"
+        )
+        mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+        mono.setPointSize(9)
+        self.log_view.setFont(mono)
+        self.highlighter = LogHighlighter(self.log_view.document())
+        log_layout.addWidget(self.log_view, 1)
+        main_layout.addWidget(log_box, 1)
+
+        self.setStatusBar(QStatusBar(self))
+        self.statusBar().hide()
+        self._update_runtime_tooltip()
+
+    def _connect_signals(self) -> None:
+        self.btn_device_chip.clicked.connect(self._toggle_device_panel)
+        self.btn_close_device_panel.clicked.connect(self._hide_device_panel)
+        self.btn_connect.clicked.connect(self._on_connect_clicked)
+        self.btn_refresh_devices.clicked.connect(self._refresh_device_list)
+        self.btn_preview.clicked.connect(self._on_preview_clicked)
+        self.device_combo.activated.connect(self._on_device_activated)
+        if self.device_combo.lineEdit() is not None:
+            self.device_combo.lineEdit().editingFinished.connect(self._on_device_edited)
+        self.btn_save_config.clicked.connect(lambda: self._save_config(False))
+        self.btn_add_hero.clicked.connect(self._on_add_hero_clicked)
+        self.btn_main.clicked.connect(self._on_main_clicked)
+        self.btn_single.clicked.connect(lambda: self._start("single"))
+        self.btn_force_stop.clicked.connect(self._on_force_stop)
+        self.btn_open_log.clicked.connect(self._on_open_log)
+        self.hero_combo.currentTextChanged.connect(self._on_hero_changed)
+        self.difficulty_combo.currentIndexChanged.connect(self._on_config_changed)
+        self.chk_close_game.toggled.connect(self._on_config_changed)
+        self.chk_key_only.toggled.connect(self._on_key_only_toggled)
+
+    def _update_runtime_tooltip(self) -> None:
+        tip = (
+            f"自动化 Python: {self.runtime.get('python_exe')}\n"
+            f"ADB: {self.runtime.get('adb_exe')}\n"
+            f"设备: {self.runtime.get('adb_serial')}"
+        )
+        self.emulator_chip.setToolTip(tip)
+        self.btn_device_chip.setToolTip(
+            "点击展开模拟器连接设置\n" + tip
+        )
+        self.device_combo.setToolTip(
+            "选择或输入模拟器 ADB 地址（如 127.0.0.1:5555）；多开时会列出所有已连接设备\n"
+            + tip
+        )
+
+    # ---------------------------------------------------------------- config
+    def _load_config_into_ui(self) -> None:
+        self._loading_config = True
+        settings = read_run_mode(self.project_root)
+        hero = settings.get("hero") or DEFAULT_HERO
+        if self.hero_combo.findText(hero) < 0:
+            self.hero_combo.addItem(hero)
+        self.hero_combo.setCurrentText(hero)
+        idx = self.difficulty_combo.findData(int(settings.get("difficulty", 1)))
+        if idx >= 0:
+            self.difficulty_combo.setCurrentIndex(idx)
+        self.chk_close_game.setChecked(
+            bool(settings.get("close_game_on_stop", False))
+        )
+        self._update_hero_preview()
+        self._loading_config = False
+        self.config_status.setStyleSheet("color: #8ea1b6;")
+        self.config_status.setText("已加载当前配置")
+
+    def _current_difficulty(self) -> int:
+        value = self.difficulty_combo.currentData()
+        try:
+            return int(value)
+        except Exception:
+            return 1
+
+    def _difficulty_label(self, n: int) -> str:
+        return difficulty_name(int(n)) or str(int(n))
+
+    def _update_hero_preview(self) -> None:
+        hero = self.hero_combo.currentText().strip()
+        path = hero_card_path(hero, self.project_root) if hero else None
+        if path is None:
+            self.hero_preview.setPixmap(QPixmap())
+            self.hero_preview.setText("无卡片")
+            return
+        pix = QPixmap(str(path))
+        if pix.isNull():
+            self.hero_preview.setPixmap(QPixmap())
+            self.hero_preview.setText("无卡片")
+            return
+        size = self.hero_preview.width()
+        scaled = pix.scaled(
+            size,
+            size,
+            Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        x = max(0, (scaled.width() - size) // 2)
+        y = max(0, (scaled.height() - size) // 2)
+        cropped = scaled.copy(x, y, size, size)
+        canvas = QPixmap(size, size)
+        canvas.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(canvas)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(0.5, 0.5, size - 1, size - 1)
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(rect, 10, 10)
+        painter.setClipPath(clip_path)
+        painter.drawPixmap(0, 0, cropped)
+        painter.setClipping(False)
+        painter.setPen(QPen(QColor("#2b4358"), 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect, 10, 10)
+        painter.end()
+        self.hero_preview.setText("")
+        self.hero_preview.setPixmap(canvas)
+
+    def _on_hero_changed(self, _text: str) -> None:
+        self._update_hero_preview()
+        if not self._loading_config:
+            self._mark_config_dirty()
+
+    def _on_config_changed(self, _index: int) -> None:
+        if not self._loading_config:
+            self._mark_config_dirty()
+
+    def _mark_config_dirty(self) -> None:
+        self.config_status.setStyleSheet("color: #fbbf24;")
+        self.config_status.setText("有未保存修改（下一局生效）")
+
+    def _save_config(self, silent: bool) -> bool:
+        hero = self.hero_combo.currentText().strip()
+        if not hero or hero not in self.heroes:
+            QMessageBox.warning(
+                self,
+                "英雄不存在",
+                f"英雄“{hero}”不在英雄卡片库中。\n请从下拉列表里选择一个已收录的英雄。",
+            )
+            return False
+        if hero_card_path(hero, self.project_root) is None:
+            QMessageBox.warning(
+                self,
+                "缺少英雄卡片",
+                f"找不到 assets/hero_{hero}.png，请先补充英雄卡片。",
+            )
+            return False
+        difficulty = self._current_difficulty()
+        try:
+            write_run_mode(
+                hero,
+                difficulty,
+                self.project_root,
+                close_game_on_stop=self.chk_close_game.isChecked(),
+            )
+        except Exception as exc:
+            QMessageBox.critical(self, "保存配置失败", str(exc))
+            return False
+        self.config_status.setStyleSheet("color: #4ade80;")
+        self.config_status.setText("已保存（下一局生效）")
+        if not silent:
+            self.statusBar().showMessage("配置已保存，下一局循环生效", 4000)
+        return True
+
+    def _on_add_hero_clicked(self) -> None:
+        self._hide_device_panel()
+        image_bytes = None
+        source = ""
+        if self._emulator_connected:
+            serial = self._current_serial()
+            if self.runtime.get("adb_exe") and serial:
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    ok, data, _err = adb_screencap(self.runtime["adb_exe"], serial)
+                finally:
+                    QApplication.restoreOverrideCursor()
+                if ok:
+                    image_bytes = data
+                    source = f"模拟器 {serial}"
+        dialog = AddHeroDialog(
+            self.project_root,
+            initial_image_bytes=image_bytes,
+            source_label=source,
+            adb_exe=self.runtime.get("adb_exe", ""),
+            serial=self._current_serial(),
+            parent=self,
+        )
+        if dialog.exec() == QDialog.DialogCode.Accepted and dialog.added_name:
+            self._reload_hero_library(dialog.added_name, dialog.saved_warning)
+
+    def _reload_hero_library(self, select_name: str = "", warning: str = "") -> None:
+        previous = self.hero_combo.currentText().strip()
+        self.heroes = load_heroes(self.project_root)
+        self._loading_config = True
+        self.hero_combo.blockSignals(True)
+        self.hero_combo.clear()
+        self.hero_combo.addItems(self.heroes)
+        self.hero_combo.blockSignals(False)
+        target = ""
+        if select_name and select_name in self.heroes:
+            target = select_name
+        elif previous and previous in self.heroes:
+            target = previous
+        elif self.heroes:
+            target = self.heroes[0]
+        if target:
+            self.hero_combo.setCurrentText(target)
+        self._loading_config = False
+        self._update_hero_preview()
+        if select_name:
+            self.config_status.setStyleSheet(
+                "color: #86efac; background: #10261c; border: 1px solid #24573f;"
+                " border-radius: 10px; padding: 4px 10px;"
+            )
+            text = f"✓ 已添加英雄：{select_name} · 已选中（待保存配置）"
+            if warning:
+                text += " · 请确认头像未变灰"
+            self.config_status.setText(text)
+
+    # -------------------------------------------------------------- adb state
+    def _current_serial(self) -> str:
+        text = self.device_combo.currentText().strip()
+        return text or str(self.runtime.get("adb_serial") or "127.0.0.1:5555")
+
+    def _apply_serial(self, serial: str) -> None:
+        serial = (serial or "").strip()
+        if not serial:
+            return
+        changed = self.runtime.get("adb_serial") != serial
+        self.runtime["adb_serial"] = serial
+        if changed:
+            save_runtime_paths(self.runtime, self.project_root)
+        self.device_combo.blockSignals(True)
+        self.device_combo.setEditText(serial)
+        self.device_combo.blockSignals(False)
+        self._update_runtime_tooltip()
+        self._update_device_chip()
+
+    def _update_device_combo(self, devices, preferred: str = "") -> None:
+        current = self.device_combo.currentText().strip()
+        online: List[str] = []
+        for serial, state in devices or []:
+            if state == "device" and serial not in online:
+                online.append(serial)
+        target = preferred or current or str(
+            self.runtime.get("adb_serial") or "127.0.0.1:5555"
+        )
+        if target and target not in online:
+            online.append(target)
+        existing = [
+            self.device_combo.itemText(i) for i in range(self.device_combo.count())
+        ]
+        if online != existing:
+            self.device_combo.blockSignals(True)
+            self.device_combo.clear()
+            self.device_combo.addItems(online)
+            self.device_combo.blockSignals(False)
+        self.device_combo.blockSignals(True)
+        self.device_combo.setEditText(target)
+        self.device_combo.blockSignals(False)
+        self._update_device_chip()
+
+    def _update_device_chip(self) -> None:
+        state_text = {
+            "connected": "已连接",
+            "disconnected": "未连接",
+            "checking": "检测中…",
+            "paused": "已断开",
+        }.get(self._emulator_state, "未连接")
+        arrow = (
+            "▴"
+            if getattr(self, "device_panel", None) is not None
+            and self.device_panel.isVisible()
+            else "▾"
+        )
+        self.btn_device_chip.setText(
+            f"● {state_text}  ·  {self._current_serial()}   {arrow}"
+        )
+        self.btn_device_chip.setProperty("state", self._emulator_state)
+        self.btn_device_chip.style().unpolish(self.btn_device_chip)
+        self.btn_device_chip.style().polish(self.btn_device_chip)
+
+    def _toggle_device_panel(self) -> None:
+        if self.device_panel.isVisible():
+            self._hide_device_panel()
+        else:
+            self._show_device_panel()
+
+    def _position_device_panel(self) -> None:
+        central = self.centralWidget()
+        if central is None:
+            return
+        self.device_panel.adjustSize()
+        w = self.device_panel.width()
+        h = self.device_panel.height()
+        anchor = self.btn_device_chip.mapTo(
+            central, QPoint(0, self.btn_device_chip.height() + 8)
+        )
+        x = anchor.x() + self.btn_device_chip.width() - w
+        x = max(8, min(x, max(8, central.width() - w - 8)))
+        y = max(8, min(anchor.y(), max(8, central.height() - h - 8)))
+        self.device_panel.setGeometry(x, y, w, h)
+
+    def _show_device_panel(self) -> None:
+        self._position_device_panel()
+        self.device_panel.show()
+        self.device_panel.raise_()
+        self._update_device_chip()
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        self._refresh_device_list()
+
+    def _hide_device_panel(self) -> None:
+        self.device_panel.hide()
+        self._update_device_chip()
+        app = QApplication.instance()
+        if app is not None:
+            app.removeEventFilter(self)
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        if self.device_panel.isVisible() and event.type() == QEvent.Type.MouseButtonPress:
+            try:
+                global_pos = event.globalPosition().toPoint()
+            except Exception:
+                global_pos = QPoint(0, 0)
+            inside_panel = self.device_panel.rect().contains(
+                self.device_panel.mapFromGlobal(global_pos)
+            )
+            inside_chip = self.btn_device_chip.rect().contains(
+                self.btn_device_chip.mapFromGlobal(global_pos)
+            )
+            inside_combo_popup = False
+            try:
+                view = self.device_combo.view()
+                popup = view.window() if view is not None else None
+                if popup is not None and popup.isVisible():
+                    inside_combo_popup = popup.rect().contains(
+                        popup.mapFromGlobal(global_pos)
+                    )
+            except Exception:
+                pass
+            if not (inside_panel or inside_chip or inside_combo_popup):
+                self._hide_device_panel()
+        return super().eventFilter(obj, event)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        panel = getattr(self, "device_panel", None)
+        if panel is not None and panel.isVisible():
+            self._position_device_panel()
+
+    def _set_emulator_state(self, state: str) -> None:
+        self._emulator_state = state
+        if state == "checking":
+            self.emulator_chip.setText("● 检测中…")
+            self.emulator_chip.setStyleSheet(
+                "color: #fbbf24; background: #2b2213; border: 1px solid #6b5226;"
+                "border-radius: 13px; padding: 5px 12px; font-weight: 600;"
+            )
+            self.btn_connect.setProperty("state", state)
+            self._repolish(self.btn_connect)
+            self._update_device_chip()
+            self.btn_connect.setEnabled(True)
+            return
+
+        if state == "connected":
+            self._emulator_connected = True
+            self.emulator_chip.setText("● 已连接")
+            self.emulator_chip.setStyleSheet(
+                "color: #4ade80; background: #10281d; border: 1px solid #24573f;"
+                "border-radius: 13px; padding: 5px 12px; font-weight: 600;"
+            )
+            self.btn_connect.setText("断开连接")
+            self.btn_connect.setToolTip(
+                "断开当前 ADB 连接并暂停自动重连（不会关闭模拟器或游戏）"
+            )
+            self.device_combo.setEnabled(False)
+        elif state == "paused":
+            self._emulator_connected = False
+            self.emulator_chip.setText("● 已断开")
+            self.emulator_chip.setStyleSheet(
+                "color: #cbd5e1; background: #1a2633; border: 1px solid #3a4d5f;"
+                "border-radius: 13px; padding: 5px 12px; font-weight: 600;"
+            )
+            self.btn_connect.setText("连接模拟器")
+            self.btn_connect.setToolTip("连接或切换到下拉框中选择的模拟器")
+            self.device_combo.setEnabled(True)
+        else:
+            self._emulator_connected = False
+            self.emulator_chip.setText("● 未连接（自动重试中）")
+            self.emulator_chip.setStyleSheet(
+                "color: #fca5a5; background: #321c22; border: 1px solid #6b2c36;"
+                "border-radius: 13px; padding: 5px 12px; font-weight: 600;"
+            )
+            self.btn_connect.setText("连接模拟器")
+            self.btn_connect.setToolTip("连接或切换到下拉框中选择的模拟器")
+            self.device_combo.setEnabled(True)
+        self.btn_connect.setProperty("state", state)
+        self._repolish(self.btn_connect)
+        self._update_device_chip()
+        self.btn_connect.setEnabled(True)
+        self.btn_refresh_devices.setEnabled(True)
+        self.btn_preview.setEnabled(True)
+
+    def _refresh_emulator(
+        self,
+        do_connect: bool = False,
+        manual: bool = False,
+        action: Optional[str] = None,
+    ) -> None:
+        if action is None:
+            action = "connect" if do_connect else "check"
+        if self._adb_worker is not None:
+            try:
+                if self._adb_worker.isRunning():
+                    if manual:
+                        self.statusBar().showMessage("正在检测模拟器，请稍候…", 2000)
+                    return
+            except RuntimeError:
+                self._adb_worker = None
+        self._adb_manual = bool(manual)
+        serial = self._current_serial()
+        self._adb_action_serial = serial
+        if manual or self._emulator_connected is None:
+            self._set_emulator_state("checking")
+            if action == "connect":
+                self.btn_connect.setText("连接中…")
+            elif action == "disconnect":
+                self.btn_connect.setText("断开中…")
+                self.btn_connect.setProperty("state", "connected")
+                self._repolish(self.btn_connect)
+                self.emulator_chip.setText("● 正在断开…")
+        if manual and action in ("connect", "disconnect"):
+            self.device_combo.setEnabled(False)
+        worker = AdbWorker(
+            self.runtime.get("adb_exe", ""),
+            serial,
+            action=action,
+            parent=self,
+        )
+        worker.result.connect(self._on_adb_result)
+        worker.finished.connect(lambda w=worker: self._clear_adb_worker(w))
+        self._adb_worker = worker
+        worker.start()
+
+    def _clear_adb_worker(self, worker: AdbWorker) -> None:
+        if self._adb_worker is worker:
+            self._adb_worker = None
+        worker.deleteLater()
+
+    def _on_adb_result(self, connected: bool, note: str, action: str, devices) -> None:
+        was_connected = self._emulator_connected
+        serial = self._adb_action_serial or self._current_serial()
+        self._update_device_combo(devices, preferred=serial)
+
+        if action == "disconnect":
+            self._adb_manual = False
+            self._auto_connect_paused = True
+            self._set_emulator_state("paused")
+            self.statusBar().showMessage(
+                f"已断开模拟器连接：{serial}（自动重连已暂停）", 5000
+            )
+            return
+
+        if action == "list":
+            self._adb_manual = False
+            if connected:
+                self._set_emulator_state("connected")
+            elif self._auto_connect_paused:
+                self._set_emulator_state("paused")
+            else:
+                self._set_emulator_state("disconnected")
+            online = [s for s, st in (devices or []) if st == "device"]
+            self.statusBar().showMessage(
+                f"已刷新设备列表：{len(online)} 台在线" if online else "已刷新设备列表：未检测到在线设备",
+                3000,
+            )
+            return
+
+        if connected:
+            if serial and self.runtime.get("adb_serial") != serial:
+                self._apply_serial(serial)
+            self._auto_connect_paused = False
+            self._set_emulator_state("connected")
+        else:
+            self._set_emulator_state("paused" if self._auto_connect_paused else "disconnected")
+
+        if connected and was_connected is not True and not self._adb_manual:
+            self.statusBar().showMessage(f"检测到模拟器已连接：{serial}", 4000)
+        if self._adb_manual:
+            self._adb_manual = False
+            if connected:
+                self.statusBar().showMessage(f"模拟器已连接：{serial}", 4000)
+            elif not self._auto_connect_paused:
+                QMessageBox.warning(
+                    self,
+                    "连接失败",
+                    f"无法连接模拟器 {serial}。\n请确认 MuMu 模拟器已经启动。\n\n{note or ''}",
+                )
+
+    def _on_connect_clicked(self) -> None:
+        if self._emulator_connected:
+            self._disconnect_emulator()
+        else:
+            self._connect_selected_device()
+
+    def _connect_selected_device(self) -> None:
+        serial = self._current_serial()
+        if not serial:
+            QMessageBox.warning(self, "缺少模拟器地址", "请先选择或输入模拟器 ADB 地址。")
+            return
+        self._apply_serial(serial)
+        self._auto_connect_paused = False
+        self._refresh_emulator(True, manual=True, action="connect")
+
+    def _disconnect_emulator(self) -> None:
+        serial = self._adb_action_serial or str(
+            self.runtime.get("adb_serial") or self._current_serial()
+        )
+        self._auto_connect_paused = True
+        self._adb_action_serial = serial
+        self._refresh_emulator(False, manual=True, action="disconnect")
+
+    def _refresh_device_list(self) -> None:
+        self._refresh_emulator(False, manual=False, action="list")
+
+    def _on_device_activated(self, _index: int) -> None:
+        serial = self._current_serial()
+        self._apply_serial(serial)
+        if not self._auto_connect_paused and not self._emulator_connected:
+            self._refresh_emulator(False, manual=False, action="check")
+
+    def _on_device_edited(self) -> None:
+        serial = self._current_serial()
+        if serial:
+            self._apply_serial(serial)
+
+    def _on_emulator_timer(self) -> None:
+        if self._auto_connect_paused:
+            return
+        if self._emulator_connected is True:
+            self._refresh_emulator(False, manual=False, action="check")
+        else:
+            self._refresh_emulator(True, manual=False, action="connect")
+
+    def _on_preview_clicked(self) -> None:
+        if self._screencap_worker is not None:
+            try:
+                if self._screencap_worker.isRunning():
+                    return
+            except RuntimeError:
+                self._screencap_worker = None
+        if not self._emulator_connected:
+            QMessageBox.information(self, "未连接模拟器", "请先连接模拟器，再查看画面预览。")
+            return
+        serial = self._current_serial()
+        self.btn_preview.setEnabled(False)
+        self.btn_preview.setText("截图中…")
+        worker = ScreencapWorker(
+            self.runtime.get("adb_exe", ""),
+            serial,
+            parent=self,
+        )
+        worker.result.connect(self._on_screencap_result)
+        worker.finished.connect(lambda w=worker: self._clear_screencap_worker(w))
+        self._screencap_worker = worker
+        worker.start()
+
+    def _clear_screencap_worker(self, worker: ScreencapWorker) -> None:
+        if self._screencap_worker is worker:
+            self._screencap_worker = None
+        worker.deleteLater()
+
+    def _on_screencap_result(self, ok: bool, data: bytes, err: str, serial: str) -> None:
+        self.btn_preview.setEnabled(True)
+        self.btn_preview.setText("画面预览")
+        if not ok:
+            QMessageBox.warning(
+                self, "画面获取失败", f"无法获取 {serial} 的画面。\n{err or ''}"
+            )
+            return
+        pixmap = QPixmap()
+        if not pixmap.loadFromData(data):
+            QMessageBox.warning(self, "画面获取失败", "截图数据无法解析为图片。")
+            return
+        dialog = PreviewDialog(serial, pixmap, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _ensure_emulator_for_start(self) -> bool:
+        if not self.runtime.get("adb_exe"):
+            QMessageBox.warning(
+                self,
+                "找不到 adb",
+                "没有找到 adb.exe，请检查 gui/gui_config.json 中的 adb_exe。",
+            )
+            return False
+        serial = self._current_serial()
+        self._apply_serial(serial)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            adb_connect(self.runtime["adb_exe"], serial, timeout=6.0)
+            ok = is_emulator_connected(self.runtime["adb_exe"], serial, timeout=4.0)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if ok:
+            self._auto_connect_paused = False
+            self._set_emulator_state("connected")
+            self._update_device_combo(
+                list_adb_devices(self.runtime["adb_exe"], timeout=4.0),
+                preferred=serial,
+            )
+            return True
+        self._set_emulator_state("paused" if self._auto_connect_paused else "disconnected")
+        QMessageBox.warning(
+            self,
+            "模拟器未连接",
+            f"没有检测到 {serial}。\n"
+            "请先启动 MuMu 模拟器并打开王者荣耀，\n"
+            "然后在顶部选择正确的模拟器并点击“连接模拟器”。",
+        )
+        return False
+
+    # ---------------------------------------------------------------- runner
+    def _init_runner(self) -> None:
+        self.bridge = Bridge(self)
+        self.bridge.line.connect(self._on_log_line)
+        self.bridge.state.connect(self._on_state)
+        self.bridge.finished.connect(self._on_finished)
+        self.runner = ScriptRunner(
+            project_root=self.project_root,
+            python_exe=self.runtime.get("python_exe", ""),
+            adb_exe=self.runtime.get("adb_exe", ""),
+            on_line=self.bridge.line.emit,
+            on_state=self.bridge.state.emit,
+            on_finished=self.bridge.finished.emit,
+        )
+
+    def _init_timers(self) -> None:
+        self.ui_timer = QTimer(self)
+        self.ui_timer.timeout.connect(self._tick)
+        self.ui_timer.start(500)
+
+        self.stats_timer = QTimer(self)
+        self.stats_timer.timeout.connect(self._maybe_refresh_stats)
+        self.stats_timer.start(2000)
+
+        self.emulator_timer = QTimer(self)
+        # 没连上时定时尝试 adb connect，用户启动 MuMu 后会自动连上
+        self.emulator_timer.timeout.connect(self._on_emulator_timer)
+        self.emulator_timer.start(8000)
+
+    def _repolish(self, widget: QWidget) -> None:
+        widget.style().unpolish(widget)
+        widget.style().polish(widget)
+
+    def _configure_main_button(
+        self, text: str, style_name: str, enabled: bool, tip: str
+    ) -> None:
+        self.btn_main.setText(text)
+        self.btn_main.setObjectName(style_name)
+        self._repolish(self.btn_main)
+        self.btn_main.setEnabled(enabled)
+        self.btn_main.setToolTip(tip)
+
+    def _set_running_ui(self, running: bool) -> None:
+        if not running:
+            self._configure_main_button(
+                "▶ 开始循环",
+                "primary",
+                True,
+                "启动 python wzry.py config.win.yaml，循环刷熟练度",
+            )
+            self.chk_close_game.setEnabled(True)
+            self.btn_single.setText("▶ 只跑一局")
+            self.btn_single.setObjectName("tonal")
+            self._repolish(self.btn_single)
+            self.btn_single.setEnabled(True)
+            self.btn_single.setToolTip("启动 python tools/run_one_match.py，只打一局")
+            self.btn_force_stop.setEnabled(False)
+            return
+
+        if self._running_mode == "loop":
+            if self._stop_after_requested:
+                self.chk_close_game.setEnabled(False)
+                self._configure_main_button(
+                    "⏳ 等待本局结束…",
+                    "warning",
+                    False,
+                    "已请求在本局结束后停止；关闭游戏选项已锁定",
+                )
+            else:
+                self.chk_close_game.setEnabled(True)
+                self._configure_main_button(
+                    "■ 停止（打完本局）",
+                    "warning",
+                    True,
+                    "点击后在本局结束退出；是否关闭游戏由右侧复选框决定",
+                )
+        else:
+            self.chk_close_game.setEnabled(True)
+            self._configure_main_button(
+                "⏳ 单局运行中…",
+                "primary",
+                False,
+                "单局模式打完这一局会自动退出",
+            )
+        self.btn_single.setText("▶ 只跑一局")
+        self.btn_single.setObjectName("tonal")
+        self._repolish(self.btn_single)
+        self.btn_single.setEnabled(False)
+        self.btn_force_stop.setEnabled(True)
+
+    def _on_main_clicked(self) -> None:
+        if self.runner.is_running():
+            if self._running_mode == "loop":
+                self._on_stop_after_match()
+        else:
+            self._start("loop")
+
+    def _start(self, mode: str) -> None:
+        if self.runner.is_running():
+            return
+        self._hide_device_panel()
+        if self._close_when_finished:
+            self._close_when_finished = False
+
+        # 如果已经有其它 autowzry 进程（例如从旧 bat 启动的），先提示
+        my_pid = self.runner.pid
+        others = [p for p in find_running_script_pids(self.project_root) if p != my_pid]
+        if others:
+            QMessageBox.warning(
+                self,
+                "已有脚本在运行",
+                "检测到已有 autowzry 脚本正在运行（PID: "
+                + ", ".join(str(p) for p in others)
+                + "）。\n请先结束它，再从这里启动。",
+            )
+            return
+
+        if not self._save_config(silent=True):
+            return
+        if not self._ensure_emulator_for_start():
+            return
+
+        self._log_lines.clear()
+        self.log_view.clear()
+        self._parser = LogParser()
+        self._state = RunState(phase="启动中")
+        self._running_mode = mode
+        self._session_start_mono = time.monotonic()
+        self._session_frozen = None
+        self._session_start_wall = time.time()
+        self._stats = {}
+        self._stats_mtime = 0.0
+        self._stop_after_requested = False
+        self._reset_cards_for_start()
+        self._set_running_ui(True)
+
+        try:
+            pid = self.runner.start(mode)
+        except Exception as exc:
+            self._running_mode = None
+            self._session_start_mono = None
+            self._set_running_ui(False)
+            QMessageBox.critical(self, "启动失败", str(exc))
+            return
+
+        mode_text = "循环模式" if mode == "loop" else "单局模式"
+        self.statusBar().showMessage(f"运行中 · {mode_text} · PID {pid}")
+        self._add_log_line(
+            f"[GUI] 已启动 {mode_text}（PID {pid}），配置："
+            f"{self.hero_combo.currentText().strip()} / {self._difficulty_label(self._current_difficulty())}",
+            key=True,
+        )
+
+    def _reset_cards_for_start(self) -> None:
+        self.card_game.set_value("未开始")
+        self.card_phase.set_value("启动中")
+        self.card_session.set_value("00:00")
+        self.card_game_time.set_value("--:--")
+        self.card_done.set_value("0 局")
+        self.card_avg.set_value("--")
+
+    def _on_stop_after_match(self) -> None:
+        if not self.runner.is_running():
+            return
+        if self._running_mode != "loop":
+            self.statusBar().showMessage("单局模式打完这一局会自动退出", 4000)
+            return
+        close_game = self.chk_close_game.isChecked()
+        if self.runner.request_stop_after_match(close_game=close_game):
+            self._stop_after_requested = True
+            self._set_running_ui(True)
+            effect = "关闭游戏" if close_game else "保留游戏"
+            self.statusBar().showMessage(f"已请求：打完本局后停止（{effect}）")
+            self._add_log_line(
+                f"[GUI] 已请求：打完本局后停止（{effect}）",
+                key=True,
+            )
+        else:
+            QMessageBox.warning(
+                self, "停止失败", "无法写入停止文件，请使用“强制停止”。"
+            )
+
+    def _on_force_stop(self) -> None:
+        if not self.runner.is_running():
+            return
+        self._add_log_line("[GUI] 正在强制停止脚本…", key=True)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            code = self.runner.force_stop()
+        finally:
+            QApplication.restoreOverrideCursor()
+        self._add_log_line(f"[GUI] 已强制停止（退出码 {code}）", key=True)
+        self.statusBar().showMessage(f"已强制停止（退出码 {code}）")
+        self._set_running_ui(False)
+        self._running_mode = None
+
+    def _on_finished(self, code: int) -> None:
+        if self._session_start_mono is not None:
+            self._session_frozen = time.monotonic() - self._session_start_mono
+        self._running_mode = None
+        self._set_running_ui(False)
+        self._maybe_refresh_stats(force=True)
+        self._add_log_line(f"[GUI] 脚本已停止（退出码 {code}）", key=True)
+        self.statusBar().showMessage(f"脚本已停止（退出码 {code}）")
+        if self._stop_after_requested:
+            self.runner.clear_stop_file()
+            self._stop_after_requested = False
+        if self._close_when_finished:
+            self._close_when_finished = False
+            self.close()
+
+    # ------------------------------------------------------------------ logs
+    def _on_log_line(self, line: str) -> None:
+        key = is_key_line(line)
+        self._add_log_line(line, key=key)
+
+    def _add_log_line(self, line: str, key: Optional[bool] = None) -> None:
+        if key is None:
+            key = is_key_line(line)
+        self._log_lines.append((bool(key), line))
+        if self.chk_key_only.isChecked() and not key:
+            return
+        self.log_view.appendPlainText(line)
+        if self.chk_autoscroll.isChecked():
+            sb = self.log_view.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def _on_key_only_toggled(self, _checked: bool) -> None:
+        self.log_view.clear()
+        for key, line in self._log_lines:
+            if self.chk_key_only.isChecked() and not key:
+                continue
+            self.log_view.appendPlainText(line)
+        if self.chk_autoscroll.isChecked():
+            sb = self.log_view.verticalScrollBar()
+            sb.setValue(sb.maximum())
+
+    def _on_open_log(self) -> None:
+        path = self.project_root / "result.0.txt"
+        if not path.is_file():
+            QMessageBox.information(self, "日志不存在", f"没有找到日志文件：\n{path}")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    # ----------------------------------------------------------------- state
+    def _on_state(self, state: RunState) -> None:
+        self._state = state
+        self._apply_state_to_ui(state)
+
+    def _apply_state_to_ui(self, state: RunState) -> None:
+        self.card_game.set_value(f"第 {state.game_no} 局" if state.game_no else "未开始")
+        color = "#f87171" if state.error else ("#fbbf24" if state.crash else None)
+        self.card_phase.set_value(state.phase or "未运行", color)
+        stats_done = int(self._stats.get("games_done", 0) or 0)
+        done = max(int(state.games_done), stats_done)
+        self.card_done.set_value(f"{done} 局")
+        avg = self._stats.get("avg_min")
+        self.card_avg.set_value(f"{float(avg):.1f} 分钟" if avg is not None else "--")
+
+    def _tick(self) -> None:
+        running = self.runner.is_running()
+        if running and self._session_start_mono is not None:
+            self.card_session.set_value(
+                fmt_duration(time.monotonic() - self._session_start_mono)
+            )
+        elif self._session_frozen is not None:
+            self.card_session.set_value(fmt_duration(self._session_frozen))
+
+        st = self._state
+        if running and st.game_started_at is not None:
+            self.card_game_time.set_value(
+                fmt_duration(time.time() - float(st.game_started_at))
+            )
+        elif st.last_duration_min is not None:
+            self.card_game_time.set_value(f"{float(st.last_duration_min):.1f} 分钟")
+        elif not running and self._session_start_mono is None:
+            self.card_game_time.set_value("--:--")
+
+    def _maybe_refresh_stats(self, force: bool = False) -> None:
+        if self._session_start_wall is None:
+            return
+        path = self.project_root / "循环统计.txt"
+        try:
+            mtime = path.stat().st_mtime
+        except FileNotFoundError:
+            return
+        except Exception:
+            return
+        # 只接受本次启动之后更新的统计，避免一启动就显示上一次的旧数据
+        if mtime < self._session_start_wall - 2.0:
+            return
+        if not force and mtime == self._stats_mtime:
+            return
+        self._stats_mtime = mtime
+        stats = read_stats_file(path)
+        if not stats:
+            return
+        self._stats = stats
+        self._apply_state_to_ui(self._state)
+
+    # ------------------------------------------------------------ close events
+    def _stop_adb_worker(self) -> None:
+        if self._adb_worker is None:
+            return
+        try:
+            if self._adb_worker.isRunning():
+                self._adb_worker.wait(1500)
+        except Exception:
+            pass
+        if self._screencap_worker is not None:
+            try:
+                if self._screencap_worker.isRunning():
+                    self._screencap_worker.wait(2000)
+            except Exception:
+                pass
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        if self.runner.is_running():
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Icon.Question)
+            box.setWindowTitle("脚本正在运行")
+            box.setText("autowzry 脚本仍在运行。你希望怎么退出？")
+            wait_btn = box.addButton("打完本局后退出", QMessageBox.ButtonRole.AcceptRole)
+            kill_btn = box.addButton(
+                "强制停止并退出", QMessageBox.ButtonRole.DestructiveRole
+            )
+            cancel_btn = box.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+            box.setDefaultButton(cancel_btn)
+            box.exec()
+            clicked = box.clickedButton()
+            if clicked == wait_btn:
+                if self._running_mode == "loop":
+                    close_game = self.chk_close_game.isChecked()
+                    if not self.runner.request_stop_after_match(
+                        close_game=close_game
+                    ):
+                        QMessageBox.warning(
+                            self, "停止失败", "无法写入停止文件，请稍后再试。"
+                        )
+                        event.ignore()
+                        return
+                    self._stop_after_requested = True
+                    self._set_running_ui(True)
+                    effect = "关闭游戏" if close_game else "保留游戏"
+                    self.statusBar().showMessage(
+                        f"已请求：打完本局后退出（{effect}）"
+                    )
+                self._close_when_finished = True
+                event.ignore()
+                return
+            if clicked == kill_btn:
+                QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+                try:
+                    self.runner.force_stop()
+                finally:
+                    QApplication.restoreOverrideCursor()
+                self._stop_adb_worker()
+                event.accept()
+                return
+            event.ignore()
+            return
+        self._stop_adb_worker()
+        event.accept()
+
+
+def enable_dark_titlebar(window: QMainWindow) -> None:
+    """Windows 10/11：让系统标题栏也跟随深色主题（失败则静默忽略）。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        hwnd = int(window.winId())
+        dwmapi = ctypes.windll.dwmapi
+        for attr in (20, 19):  # DWMWA_USE_IMMERSIVE_DARK_MODE（新旧版本编号不同）
+            value = ctypes.c_int(1)
+            if dwmapi.DwmSetWindowAttribute(
+                hwnd, attr, ctypes.byref(value), ctypes.sizeof(value)
+            ) == 0:
+                break
+        try:
+            # Windows 11：标题栏颜色 = #0b1117（COLORREF 为 0x00BBGGRR）
+            color = ctypes.c_int(0x0017110B)
+            dwmapi.DwmSetWindowAttribute(
+                hwnd, 35, ctypes.byref(color), ctypes.sizeof(color)
+            )
+        except Exception:
+            pass
+    except Exception:
+        pass
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    app = QApplication(argv if argv is not None else sys.argv)
+    app.setApplicationName("autowzry 可视化启动器")
+    app.setStyle("Fusion")
+    app.setStyleSheet(APP_QSS)
+    app.setFont(QFont("Microsoft YaHei UI", 9))
+    window = MainWindow()
+    screen = app.primaryScreen()
+    if screen is not None:
+        geo = screen.availableGeometry()
+        window.move(geo.center() - window.rect().center())
+    window.show()
+    enable_dark_titlebar(window)
+    window.raise_()
+    window.activateWindow()
+
+    def _bring_to_front() -> None:
+        window.raise_()
+        window.activateWindow()
+
+    QTimer.singleShot(200, _bring_to_front)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception:
+        err = traceback.format_exc()
+        try:
+            (Path(__file__).resolve().parent / "gui_error.log").write_text(
+                err, encoding="utf-8"
+            )
+        except Exception:
+            pass
+        try:
+            _app = QApplication.instance() or QApplication(sys.argv)
+            QMessageBox.critical(None, "autowzry GUI 启动失败", err)
+        except Exception:
+            pass
+        raise

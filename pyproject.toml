@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autowzry-local"
+version = "1.0.0"
+description = "单账号 5v5 人机刷英雄熟练度自动化工具"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "GPL-3.0-or-later" }
+dependencies = [
+  "airtest-mobileauto>=2.1.8.3",
+]
+
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: End Users/Desktop",
+  "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.8",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Utilities",
+]
+
+[project.optional-dependencies]
+gui = [
+  "PySide6-Essentials==6.12.1; python_version >= '3.10'",
+  "psutil==7.2.2",
+  "Pillow==13.0.0; python_version >= '3.10'",
+]
+
+[project.scripts]
+autowzry = "wzry:main"
+
+[tool.setuptools]
+include-package-data = true
+py-modules = ["wzry", "stop_policy", "version"]
+packages = ["gui", "assets"]
+
+[tool.setuptools.package-data]
+assets = ["*.png", "*.csv", "*.yaml"]
+gui = ["assets/*"]

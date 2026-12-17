@@ -1,0 +1,11 @@
+Android Debug Bridge (adb)
+==========================
+
+The files adb.exe, AdbWinApi.dll and AdbWinUsbApi.dll in this directory are
+unmodified Android SDK Platform Tools binaries.
+
+Source project:
+https://android.googlesource.com/platform/packages/modules/adb/
+
+Android SDK Platform Tools are distributed under the Apache License 2.0.
+See LICENSE.txt in this directory for the full license text.
