@@ -51,8 +51,8 @@ def main() -> int:
         assert dlg._crop_box is not None
         dlg.name_edit.setText("测试英雄")
         app.processEvents()
-        preview_dir = ROOT / "cap"
-        preview_dir.mkdir(exist_ok=True)
+        preview_dir = ROOT / "runtime" / "cap"
+        preview_dir.mkdir(parents=True, exist_ok=True)
         dlg.grab().save(str(preview_dir / "gui_add_hero.png"))
 
         original_info = QMessageBox.information

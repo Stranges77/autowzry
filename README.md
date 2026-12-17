@@ -1,47 +1,97 @@
 # autowzry
 
-一个面向 Windows + MuMu 模拟器的 5v5 人机刷英雄熟练度工具，提供源码运行和 PySide6 可视化启动器。
+> PC 模拟器内的 **5v5 峡谷人机熟练度循环工具**（图像识别 / 模板匹配方案）
+>
+> Version: **v1.0.0** ｜ License: **GPL-3.0-or-later**
 
-## 当前功能
+通过 ADB 截图、OpenCV 模板匹配和模拟触摸，在本地 MuMu 模拟器中完成 5v5 人机对局的选角、加载、对战、结算与循环。
 
-- 单账号、单模拟器运行
-- 5v5 人机快速/标准模式
-- 5 档人机难度，默认倔强青铜
-- 通过英雄卡片模板定位并选择指定英雄
-- 自动切换“英雄名称”默认排序
+项目只做本地画面识别与输入模拟，不读取、破解或修改客户端数据。完整的来源声明、合规提示与使用边界见下文。
+
+---
+
+## ⚠️ 免责声明 / 合规提示（使用前必读）
+
+1. 本工具**仅供个人学习、技术研究**使用，禁止任何商业用途（包括出售、付费代练、代挂、批量账号服务、商业工作室部署等），禁止大规模、高频、无人监管运行。
+2. 本工具通过 ADB 获取**你本人设备或模拟器**的屏幕画面，并通过模拟触摸完成界面操作；不会读取、注入、解密、修改客户端内存、网络数据或游戏文件，也不提供任何绕过安全机制或修改数据的能力。
+3. 自动化操作可能违反目标平台用户协议，存在账号风控风险（功能限制、封禁、处罚等），**风险由使用者自行承担**。建议仅在个人账号上低频测试，并自行评估账号风险。
+4. 请遵守《网络安全法》《数据安全法》《个人信息保护法》等法律法规及平台规则，不得利用本项目获取他人隐私、干扰其他玩家或破坏公平游戏环境。
+5. 本项目与任何游戏或平台运营方均不存在隶属、授权、合作或背书关系；相关名称、角色、画面、商标及其他知识产权的权利归各自权利人所有。
+6. 作者不对使用本工具造成的任何直接或间接损失负责。完整开源条款见 [LICENSE](LICENSE)。
+
+---
+
+## 功能
+
+- 单账号、单模拟器循环运行
+- 5v5 人机快速 / 标准模式
+- 五档人机难度，默认倔强青铜
+- 通过英雄卡片模板查找并选择指定英雄
+- 自动切回“英雄名称”默认排序
 - 处理分路冲突弹窗
-- 对局、结算、返回房间和闪退恢复
-- 局数、耗时和 `循环统计.txt`
-- PySide6 图形界面
+- 对局、结算、返回房间和异常恢复
+- 每局耗时与循环统计
+- PySide6 可视化启动器
   - 开始循环 / 只跑一局
-  - 打完本局后停止
-  - 立即强制停止
-  - 模拟器连接、设备列表和画面预览
-  - 英雄搜索、难度选择和新增英雄卡片
-  - 实时状态卡片和日志过滤
+  - 等待本局结束 / 立即强制停止
+  - 模拟器连接、在线设备和画面预览
+  - 目标英雄搜索、难度选择和新增英雄卡片
+  - 实时状态卡片与关键日志过滤
 
-项目当前只维护 5v5 人机流程，不包含多账号组队、排位、娱乐模式和自动礼包功能。
+当前版本只保留 5v5 人机熟练度循环，不包含多账号组队、排位、娱乐玩法或自动礼包功能。
 
-## 来源与致谢
+## 工作原理
 
-本项目的核心自动化思路和早期实现参考并致谢：
+```text
+MuMu 模拟器 / Android 设备
+          │  ADB screencap
+          ▼
+图像模板匹配（OpenCV）
+          │  大厅 / 房间 / 选角 / 对战 / 结算
+          ▼
+状态机与操作决策
+          │  ADB 模拟触摸
+          ▼
+循环执行 → 日志 / 状态 / 统计 / 可视化界面
+```
 
-- [cndaqiang/autowzry](https://github.com/cndaqiang/autowzry)
-- [cndaqiang/airtest_mobileauto](https://github.com/cndaqiang/airtest_mobileauto)
-- [Airtest Project](https://github.com/AirtestProject)
+选角阶段使用 `assets/hero_<英雄名>.png` 在英雄列表中定位目标卡片，并按多尺度模板匹配处理排序和分辨率差异。
 
-本仓库是独立维护版本，不代表原作者，也不是原作者官方发布渠道。原项目采用 GNU GPL v3.0，本项目继续遵守该协议并保留 [LICENSE](LICENSE)。
+## 目录结构
 
-`tools/adb` 中的 Windows ADB 文件来自 Android SDK Platform Tools，采用 Apache License 2.0，许可说明见 `tools/adb/LICENSE.txt`。
+```text
+autowzry/
+├── 启动-可视化界面.bat          # 一键打开 GUI
+├── 安装-可视化界面环境.bat      # 创建 .gui-venv 并安装界面依赖
+├── wzry.py                     # 自动化核心
+├── stop_policy.py              # 停止时是否关闭游戏的策略
+├── version.py                  # 版本日期
+├── configs/
+│   ├── config.example.yaml
+│   └── WZRY.0.运行模式.example.txt
+├── docs/
+│   └── 使用说明.md
+├── assets/                     # 模板图片、英雄卡片和 CSV 索引
+├── gui/                        # PySide6 可视化启动器
+├── tools/                      # 单局入口、模板验证、添加英雄和 ADB
+├── runtime/                    # 日志、缓存、截图和统计（不入库）
+├── .github/workflows/tests.yml
+├── pyproject.toml
+├── README.md
+└── LICENSE
+```
 
-## 运行环境
+实际配置和 `runtime/` 输出均已加入 `.gitignore`，不会提交到仓库。
 
-- Windows 10/11
-- MuMu 模拟器，ADB 地址通常为 `127.0.0.1:5555`
-- 自动化环境：Python 3.8 + `airtest-mobileauto`
-- 图形界面：Python 3.13 + PySide6（使用独立 `.gui-venv`）
+## 环境要求
 
-当前自动化核心和 GUI 使用不同 Python 环境，互不影响。
+| 组件 | 要求 |
+|---|---|
+| 系统 | Windows 10 / 11 |
+| 模拟器 | MuMu，ADB 地址通常为 `127.0.0.1:5555` |
+| 自动化环境 | Python 3.8 + `airtest-mobileauto` |
+| 图形界面 | Python 3.13 + PySide6，使用独立 `.gui-venv` |
+| ADB | 仓库已附带 Windows 版本：`tools/adb/adb.exe` |
 
 ## 快速开始
 
@@ -53,13 +103,21 @@
 python -m pip install "airtest-mobileauto>=2.1.8.3"
 ```
 
-默认会自动查找 Python 3.8。也可以通过环境变量指定：
+GUI 会自动查找 Python 3.8。也可以手动指定：
 
 ```powershell
 $env:AUTOWZRY_PYTHON = "C:\Path\To\Python38\python.exe"
 ```
 
-### 2. 安装 GUI 环境
+### 2. 创建本地配置
+
+```powershell
+Copy-Item configs\config.example.yaml configs\config.win.yaml
+Copy-Item configs\WZRY.0.运行模式.example.txt configs\WZRY.0.运行模式.txt
+Copy-Item gui\gui_config.example.json gui\gui_config.json
+```
+
+### 3. 安装并启动可视化界面
 
 首次双击：
 
@@ -67,38 +125,24 @@ $env:AUTOWZRY_PYTHON = "C:\Path\To\Python38\python.exe"
 安装-可视化界面环境.bat
 ```
 
-它会在项目目录创建 `.gui-venv` 并安装 `gui/requirements.txt` 中的依赖。
-
-### 3. 启动
-
-双击：
+之后双击：
 
 ```text
 启动-可视化界面.bat
 ```
 
-也可以直接运行命令：
+### 4. 命令行运行
 
 ```powershell
-python wzry.py config.win.yaml
+python wzry.py configs/config.win.yaml
 python tools/run_one_match.py
 ```
 
-完整操作说明见 [使用说明.md](使用说明.md)。
+完整操作教程见 [docs/使用说明.md](docs/使用说明.md)。
 
-## 配置
+## 常用配置
 
-首次运行前，将示例文件复制为实际配置：
-
-```text
-config.example.yaml          -> config.win.yaml
-WZRY.0.运行模式.example.txt  -> WZRY.0.运行模式.txt
-gui/gui_config.example.json  -> gui/gui_config.json
-```
-
-真实配置、日志、坐标缓存和统计文件都已加入 `.gitignore`，不会上传到仓库。
-
-常用配置：
+运行模式配置位于 `configs/WZRY.0.运行模式.txt`：
 
 ```text
 self.刷熟练度英雄 = "云缨"
@@ -106,28 +150,13 @@ self.人机难度 = 1
 self.停止时关闭游戏 = False
 ```
 
-换英雄也可以直接使用 GUI 的“添加英雄”功能，或运行：
+换英雄也可以通过 GUI 的“添加英雄”完成，或使用：
 
 ```powershell
 python tools/add_hero_card.py --help
 ```
 
-## 目录结构
-
-```text
-.
-├── wzry.py                  # 自动化核心
-├── stop_policy.py           # 停止脚本时是否关闭游戏的协议
-├── gui/                     # PySide6 可视化启动器
-├── assets/                  # 模板、英雄卡片和英雄索引
-├── tools/                   # 单局、模板验证、添加英雄和 ADB
-├── config.example.yaml
-├── WZRY.0.运行模式.example.txt
-├── 使用说明.md
-└── LICENSE
-```
-
-## 测试
+## 验证与测试
 
 ```powershell
 .\.gui-venv\Scripts\python.exe -B -m unittest gui.tests.test_core
@@ -136,9 +165,14 @@ python -B -m unittest gui.tests.test_core
 
 GUI 冒烟测试位于 `gui/tests/`。
 
-## 安全与使用限制
+## 项目来源与致谢
 
-- 本项目只做屏幕识别和模拟触摸，不读取或修改游戏数据。
-- 项目仅供研究和学习使用。
-- 请遵守游戏服务协议和当地法律法规。
-- 游戏版本更新可能导致模板失效，需要通过 `tools/match_now.py` 重新验证或更新模板。
+本项目的早期自动化思路和部分实现参考并致谢：
+
+- [cndaqiang/autowzry](https://github.com/cndaqiang/autowzry)
+- [cndaqiang/airtest_mobileauto](https://github.com/cndaqiang/airtest_mobileauto)
+- [Airtest Project](https://github.com/AirtestProject)
+
+本仓库是独立整理与维护版本，不代表原作者，也不是原作者官方发布渠道。原项目与本项目均遵循 GNU GPL v3.0；转载或二次分发时请保留 [LICENSE](LICENSE)、版权声明和来源致谢。
+
+`tools/adb/` 中的 Windows ADB 文件来自 Android SDK Platform Tools，采用 Apache License 2.0，详见 `tools/adb/NOTICE.txt` 与 `tools/adb/LICENSE.txt`。

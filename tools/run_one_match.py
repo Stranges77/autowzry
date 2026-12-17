@@ -20,7 +20,7 @@ from airtest.core.helper import G
 
 import wzry
 
-CAP = os.path.join(BASE, "cap")
+CAP = os.path.join(BASE, "runtime", "cap")
 
 
 def patch_snapshot_orientation():
@@ -46,7 +46,7 @@ def shot(name):
 
 
 def main():
-    wzry.Settings.Config(os.path.join(BASE, "config.win.yaml"))
+    wzry.Settings.Config(os.path.join(BASE, "configs", "config.win.yaml"))
     wzry.Settings.info("run_one_match")
     print("初始化 wzry_task(与正常运行一致)...")
     task = wzry.wzry_task()

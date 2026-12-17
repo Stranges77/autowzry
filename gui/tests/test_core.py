@@ -30,7 +30,8 @@ class ConfigStoreTest(unittest.TestCase):
         (self.root / "assets" / "hero_cards.csv").write_text(
             "英雄名,文件\n云缨,hero_云缨.png\n瑶,hero_瑶.png\n", encoding="utf-8"
         )
-        (self.root / "WZRY.0.运行模式.txt").write_text(
+        (self.root / "configs").mkdir()
+        (self.root / "configs" / "WZRY.0.运行模式.txt").write_text(
             "# 换英雄\n"
             '# self.刷熟练度英雄 = "云缨"\n'
             "self.人机难度 = 1\n"
@@ -67,7 +68,7 @@ class ConfigStoreTest(unittest.TestCase):
         config_store.write_run_mode(
             "瑶", 3, self.root, close_game_on_stop=True
         )
-        path = self.root / "WZRY.0.运行模式.txt"
+        path = self.root / "configs" / "WZRY.0.运行模式.txt"
         raw = path.read_bytes()
         self.assertFalse(raw.startswith(b"\xef\xbb\xbf"))
         text = raw.decode("utf-8")
@@ -242,7 +243,10 @@ class RunnerTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         root = Path(tmp.name)
         (root / "wzry.py").write_text(script_text, encoding="utf-8")
-        (root / "config.win.yaml").write_text("mynode: 0\n", encoding="utf-8")
+        (root / "configs").mkdir()
+        (root / "configs" / "config.win.yaml").write_text(
+            "mynode: 0\n", encoding="utf-8"
+        )
         return tmp
 
     def test_reader_loop_and_finish(self):

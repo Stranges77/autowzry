@@ -3,7 +3,7 @@
 模板匹配验证工具 (autowzry)
 
 用法:
-  python tools/match_now.py                                   # 默认: cap/now.png + 3 张大厅/登录模板
+  python tools/match_now.py                                   # 默认: runtime/cap/now.png + 3 张大厅/登录模板
   python tools/match_now.py <截图> <模板1> [模板2 ...]         # 校验指定模板(相对路径按 assets/ 解析)
   python tools/match_now.py --native <截图> <模板...>          # 只做原始尺寸匹配
 
@@ -21,7 +21,7 @@ import cv2
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(BASE, "assets")
-DEFAULT_SCR = os.path.join(BASE, "cap", "now.png")
+DEFAULT_SCR = os.path.join(BASE, "runtime", "cap", "now.png")
 DEFAULT_TPLS = [
     "tpl_hall_battle_new.png",
     "tpl_back_arrow_new.png",

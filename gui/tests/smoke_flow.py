@@ -45,7 +45,10 @@ def main() -> int:
     try:
         root = Path(tmp.name)
         (root / "wzry.py").write_text(STUB, encoding="utf-8")
-        (root / "config.win.yaml").write_text("mynode: 0\n", encoding="utf-8")
+        (root / "configs").mkdir()
+        (root / "configs" / "config.win.yaml").write_text(
+            "mynode: 0\n", encoding="utf-8"
+        )
 
         win = MainWindow(auto_check_adb=False)
         win.project_root = root

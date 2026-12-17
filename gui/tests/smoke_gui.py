@@ -2,7 +2,7 @@
 """
 界面冒烟测试：
   .gui-venv\\Scripts\\python.exe gui\\tests\\smoke_gui.py
-会创建主窗口并把截图保存到 cap/gui_smoke.png。
+会创建主窗口并把截图保存到 runtime/cap/gui_smoke.png。
 （如无桌面环境可设置 QT_QPA_PLATFORM=offscreen，但 offscreen 模式可能没有中文字体。）
 """
 import os
@@ -79,7 +79,7 @@ def main() -> int:
     win.card_done.set_value("17 局")
     app.processEvents()
 
-    out = ROOT / "cap" / "gui_smoke.png"
+    out = ROOT / "runtime" / "cap" / "gui_smoke.png"
     out.parent.mkdir(parents=True, exist_ok=True)
     pix = win.grab()
     ok = pix.save(str(out))

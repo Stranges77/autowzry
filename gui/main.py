@@ -5,7 +5,7 @@ autowzry 可视化启动器（PySide6）。
 设计原则：
   - 不改动 wzry.py 的自动化逻辑；
   - GUI 用子进程启动原脚本，通过 stdout 实时解析局数/阶段/用时；
-  - 英雄与人机难度写入 WZRY.0.运行模式.txt 末尾的 GUI 管理块（下一局生效）。
+  - 英雄与人机难度写入 configs/WZRY.0.运行模式.txt 末尾的 GUI 管理块。
 """
 from __future__ import annotations
 
@@ -74,6 +74,7 @@ from gui.config_store import (  # noqa: E402
     DIFFICULTY_OPTIONS,
     difficulty_name,
     get_project_root,
+    get_runtime_dir,
     hero_card_path,
     load_heroes,
     load_runtime_paths,
@@ -1001,7 +1002,7 @@ class AddHeroDialog(QDialog):
         self._load_image_bytes(data, f"模拟器 {self.serial}")
 
     def _choose_file(self) -> None:
-        start_dir = self.project_root / "cap"
+        start_dir = get_runtime_dir(self.project_root) / "cap"
         if not start_dir.is_dir():
             start_dir = self.project_root
         path, _ = QFileDialog.getOpenFileName(
@@ -1379,7 +1380,7 @@ class MainWindow(QMainWindow):
         save_row.setSpacing(12)
         self.btn_save_config = QPushButton("保存配置")
         self.btn_save_config.setObjectName("tonal")
-        self.btn_save_config.setToolTip("写入 WZRY.0.运行模式.txt，下一局循环生效")
+        self.btn_save_config.setToolTip("写入 configs/WZRY.0.运行模式.txt，下一局循环生效")
         self.btn_add_hero = QPushButton("＋ 添加英雄")
         self.btn_add_hero.setToolTip("从截图裁剪新英雄头像并加入英雄卡片库")
         self.config_status = QLabel("已加载当前配置")
@@ -1402,7 +1403,7 @@ class MainWindow(QMainWindow):
         controls.setSpacing(10)
         self.btn_main = QPushButton("▶ 开始循环")
         self.btn_main.setObjectName("primary")
-        self.btn_main.setToolTip("启动 python wzry.py config.win.yaml，循环刷熟练度")
+        self.btn_main.setToolTip("启动 python wzry.py configs/config.win.yaml，循环刷熟练度")
         self.btn_single = QPushButton("▶ 只跑一局")
         self.btn_single.setObjectName("tonal")
         self.btn_single.setToolTip("启动 python tools/run_one_match.py，只打一局")
@@ -2118,7 +2119,7 @@ class MainWindow(QMainWindow):
                 "▶ 开始循环",
                 "primary",
                 True,
-                "启动 python wzry.py config.win.yaml，循环刷熟练度",
+                "启动 python wzry.py configs/config.win.yaml，循环刷熟练度",
             )
             self.chk_close_game.setEnabled(True)
             self.btn_single.setText("▶ 只跑一局")
@@ -2308,7 +2309,11 @@ class MainWindow(QMainWindow):
             sb.setValue(sb.maximum())
 
     def _on_open_log(self) -> None:
-        path = self.project_root / "result.0.txt"
+        runtime_dir = get_runtime_dir(self.project_root)
+        path = runtime_dir / "result.0.txt"
+        legacy = self.project_root / "result.0.txt"
+        if not path.is_file() and legacy.is_file():
+            path = legacy
         if not path.is_file():
             QMessageBox.information(self, "日志不存在", f"没有找到日志文件：\n{path}")
             return
@@ -2351,7 +2356,11 @@ class MainWindow(QMainWindow):
     def _maybe_refresh_stats(self, force: bool = False) -> None:
         if self._session_start_wall is None:
             return
-        path = self.project_root / "循环统计.txt"
+        runtime_dir = get_runtime_dir(self.project_root)
+        path = runtime_dir / "循环统计.txt"
+        legacy = self.project_root / "循环统计.txt"
+        if not path.is_file() and legacy.is_file():
+            path = legacy
         try:
             mtime = path.stat().st_mtime
         except FileNotFoundError:

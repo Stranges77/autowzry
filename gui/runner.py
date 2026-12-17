@@ -210,7 +210,7 @@ class ScriptRunner:
         self._stop_requested = False
 
         if mode == "loop":
-            cmd = [self.python_exe, "-u", "wzry.py", "config.win.yaml"]
+            cmd = [self.python_exe, "-u", "wzry.py", "configs/config.win.yaml"]
         else:
             cmd = [self.python_exe, "-u", os.path.join("tools", "run_one_match.py")]
 

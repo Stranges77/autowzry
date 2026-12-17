@@ -38,7 +38,8 @@ desktop.ini
 # Runtime logs, screenshots, caches and user statistics
 cap/
 logs/
-runtime/
+runtime/*
+!runtime/README.md
 result*.txt
 循环统计.txt
 WZRY.*.运行模式.txt

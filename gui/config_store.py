@@ -3,8 +3,8 @@
 可视化启动器用到的文件读写：
   - gui/gui_config.json  : 自动化 Python / ADB / 设备地址
   - assets/hero_cards.csv: 英雄列表
-  - WZRY.0.运行模式.txt  : 英雄 / 人机难度 / 结束后是否关游戏（由 GUI 管理块写入，脚本每局重读）
-  - 循环统计.txt         : 对局统计（读取）
+  - configs/WZRY.0.运行模式.txt : 英雄 / 人机难度 / 结束后是否关游戏
+  - runtime/循环统计.txt        : 对局统计（读取）
 """
 from __future__ import annotations
 
@@ -29,6 +29,8 @@ DIFFICULTY_OPTIONS = [
     (5, "最终试炼"),
 ]
 RUN_MODE_FILENAME = "WZRY.0.运行模式.txt"
+CONFIG_DIR_NAME = "configs"
+RUNTIME_DIR_NAME = "runtime"
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _HERO_RE = re.compile(r'^self\.刷熟练度英雄\s*=\s*(["\'])(.*?)\1')
@@ -202,7 +204,17 @@ def hero_card_path(hero: str, project_root: Optional[Path] = None) -> Optional[P
 
 def get_run_mode_path(project_root: Optional[Path] = None) -> Path:
     root = Path(project_root) if project_root else get_project_root()
-    return root / RUN_MODE_FILENAME
+    path = root / CONFIG_DIR_NAME / RUN_MODE_FILENAME
+    legacy = root / RUN_MODE_FILENAME
+    # 兼容旧版本把运行模式文件直接放在项目根目录的情况。
+    if not path.is_file() and legacy.is_file():
+        return legacy
+    return path
+
+
+def get_runtime_dir(project_root: Optional[Path] = None) -> Path:
+    root = Path(project_root) if project_root else get_project_root()
+    return root / RUNTIME_DIR_NAME
 
 
 def read_run_mode(project_root: Optional[Path] = None) -> Dict[str, Any]:
@@ -249,7 +261,7 @@ def write_run_mode(
     close_game_on_stop: bool = False,
 ) -> Path:
     """
-    把英雄/难度/结束选项写进 WZRY.0.运行模式.txt 末尾的 GUI 管理块。
+    把英雄/难度/结束选项写进 configs/WZRY.0.运行模式.txt 末尾的 GUI 管理块。
     保留文件里原有的注释和其他配置；重复保存只保留一个 GUI 块。
     注意：文件按行顺序执行，写在末尾的赋值会覆盖前面的同名赋值。
     """

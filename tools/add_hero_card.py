@@ -3,9 +3,9 @@
 从截图添加或更新一个英雄卡片（保存 assets/hero_<英雄名>.png 并更新 hero_cards.csv）。
 
 用法示例：
-  python tools\add_hero_card.py --name 新英雄 --image cap\new_hero.png --click 1100,400
-  python tools\add_hero_card.py --name 新英雄 --image cap\new_hero.png --box 1024,324,1176,476
-  python tools\add_hero_card.py --name 新英雄 --image cap\裁好的头像.png
+  python tools\add_hero_card.py --name 新英雄 --image runtime\cap\new_hero.png --click 1100,400
+  python tools\add_hero_card.py --name 新英雄 --image runtime\cap\new_hero.png --box 1024,324,1176,476
+  python tools\add_hero_card.py --name 新英雄 --image runtime\cap\裁好的头像.png
 
 说明：
   - 1920x1080 整屏截图下，英雄头像的方形边长约 152 像素；--click 会自动按比例估算。

@@ -23,8 +23,8 @@ def main() -> int:
     win.show()
     app.processEvents()
 
-    cap = ROOT / "cap"
-    cap.mkdir(exist_ok=True)
+    cap = ROOT / "runtime" / "cap"
+    cap.mkdir(parents=True, exist_ok=True)
     win.grab().save(str(cap / "gui_styled.png"))
     print("window saved:", cap / "gui_styled.png")
 

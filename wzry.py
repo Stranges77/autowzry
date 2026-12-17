@@ -23,6 +23,12 @@ import shutil
 import traceback
 import time
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIG_DIR = os.path.join(BASE_DIR, "configs")
+RUNTIME_DIR = os.path.join(BASE_DIR, "runtime")
+os.makedirs(CONFIG_DIR, exist_ok=True)
+os.makedirs(RUNTIME_DIR, exist_ok=True)
+
 try:
     from airtest_mobileauto import *
 except ImportError:
@@ -31,6 +37,10 @@ except ImportError:
     print("运行以下命令安装：")
     print("python -m pip install airtest_mobileauto --upgrade")
     raise ImportError("模块 [airtest_mobileauto] 导入失败")
+
+# 在 Settings.Config 读取配置文件前，日志也先落到 runtime/，避免在根目录生成 result.0.txt。
+Settings.logfile_dict = {0: os.path.join(RUNTIME_DIR, "result.0.txt")}
+Settings.logfile = Settings.logfile_dict[0]
 
 # Airtest 原生 text(): 通过 Yosemite 输入法输入中文, airtest_mobileauto 未导出该函数
 from airtest.core.api import text
@@ -330,7 +340,7 @@ class wzry_figure:
         self.参战英雄头像_dict[4] = self.英雄_云中
         self.参战英雄线路_dict[5] = Template(r"tpl1689665577871.png", record_pos=(0.183, -0.26), resolution=(960, 540))
         self.参战英雄头像_dict[5] = self.英雄_太乙
-        self.图片更新FILE = "WZRY.图片更新.txt"
+        self.图片更新FILE = os.path.join(CONFIG_DIR, "WZRY.图片更新.txt")
         run_class_command(self=self, command=self.Tool.readfile(self.图片更新FILE))
 
 
@@ -356,7 +366,9 @@ class wzry_task:
         self.APPOB = appOB(APPID=self.APPID, big=True, device=self.移动端)
         # Tool
         # 保存字典，计算参数的文件
-        self.dictfile = f"{self.移动端.设备类型}.var_dict_{self.mynode}.yaml"
+        self.dictfile = os.path.join(
+            RUNTIME_DIR, f"{self.移动端.设备类型}.var_dict_{self.mynode}.yaml"
+        )
         # 预设的分辨率对应的触点文件
         dictreso = os.path.join(assets_dir, f"{max(self.移动端.resolution)}.{min(self.移动端.resolution)}.dict.yaml")
         loaddict = not os.path.exists(self.dictfile) and os.path.exists(dictreso)
@@ -382,11 +394,11 @@ class wzry_task:
         #
         # ------------------------------------------------------------------------------
         # 对应的控制文件和参数的初始化
-        self.触摸对战FILE = "WZRY.TOUCH.txt"   # 在5v5的对战过程中,移动和平A。通过活动的挂机检测。
+        self.触摸对战FILE = os.path.join(CONFIG_DIR, "WZRY.TOUCH.txt")
         # 注入命令的文件
-        self.调试文件FILE = f"WZRY.{self.mynode}.调试文件.txt"  # debug专用。
-        self.运行模式FILE = f"WZRY.{self.mynode}.运行模式.txt"  # 控制脚本功能：难度、英雄、运行时间等
-        self.重新登录FILE = f"WZRY.{self.mynode}.重新登录FILE.txt"  # 账号下线时创建
+        self.调试文件FILE = os.path.join(RUNTIME_DIR, f"WZRY.{self.mynode}.调试文件.txt")
+        self.运行模式FILE = os.path.join(CONFIG_DIR, f"WZRY.{self.mynode}.运行模式.txt")
+        self.重新登录FILE = os.path.join(RUNTIME_DIR, f"WZRY.{self.mynode}.重新登录FILE.txt")
         #
         TimeECHO(f"  self.触摸对战FILE      =     {self.触摸对战FILE}")
         TimeECHO(f"  self.调试文件FILE      =     {self.调试文件FILE}")
@@ -2450,7 +2462,7 @@ class wzry_task:
 
     def 记录对局统计(self, 本局用时秒, 对战模式=""):
         """
-        每打完一局, 把简单统计写入项目根目录的"循环统计.txt"。
+        每打完一局, 把简单统计写入 runtime/循环统计.txt。
         只统计"本次启动打了多少局", 不做跨启动的累计, 避免看不懂。
         """
         try:
@@ -2468,7 +2480,7 @@ class wzry_task:
                 f"已运行    : {已用时秒/60:.0f} 分钟\n"
             )
             try:
-                路径 = os.path.join(os.path.dirname(os.path.abspath(__file__)), "循环统计.txt")
+                路径 = os.path.join(RUNTIME_DIR, "循环统计.txt")
                 with open(路径, "w", encoding="utf-8") as f:
                     f.write(内容)
             except Exception as e:
@@ -2786,14 +2798,15 @@ def main():
             exit()
     else:
         TimeECHO("未指定config文件")
-        TimeECHO("生成配置文件: config.example.yaml")
-        TimeECHO("请重命名为: config.win.yaml")
-        TimeECHO("按照实际情况修改: config.win.yaml")
-        TimeECHO(f"运行: {sys.argv[0]} config.win.yaml")
+        TimeECHO("生成位置: configs/config.example.yaml")
+        TimeECHO("请复制为: configs/config.win.yaml")
+        TimeECHO("按照实际情况修改: configs/config.win.yaml")
+        TimeECHO(f"运行: {sys.argv[0]} configs/config.win.yaml")
         var_dict = {}
         var_dict["mynode"] = 0
         var_dict["LINK_dict"] = {0: "Android:///127.0.0.1:5555"}
-        save_yaml(var_dict, "config.example.yaml")
+        os.makedirs(CONFIG_DIR, exist_ok=True)
+        save_yaml(var_dict, os.path.join(CONFIG_DIR, "config.example.yaml"))
     # task_manager = TaskManager(config_file, None, None)
     task_manager = TaskManager(config_file, wzry_task, 'RUN')
     try:
