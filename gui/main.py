@@ -71,6 +71,7 @@ from PySide6.QtWidgets import (  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from gui.config_store import (  # noqa: E402
+    BACKUP_NONE_LABEL,
     DEFAULT_HERO,
     DIFFICULTY_OPTIONS,
     difficulty_name,
@@ -1414,7 +1415,42 @@ class MainWindow(QMainWindow):
             "倔强青铜（默认，最快） / 荣耀黄金 / 永恒钻石 / 至尊星耀 / 最终试炼"
         )
         difficulty_field.addWidget(self.difficulty_combo)
+
+        backup_field = QVBoxLayout()
+        backup_field.setSpacing(6)
+        backup_label = QLabel("备用英雄")
+        backup_label.setObjectName("fieldLabel")
+        backup_label.setToolTip("目标英雄连续选择失败时才会启用；可选，默认不设置")
+        backup_field.addWidget(backup_label)
+
+        self.backup_combo = StyledComboBox()
+        self.backup_combo.setEditable(True)
+        self.backup_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.backup_combo.setMaxVisibleItems(5)
+        self.backup_combo.addItems([BACKUP_NONE_LABEL] + list(self.heroes))
+        self.backup_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.backup_combo.setMinimumWidth(180)
+        self.backup_combo.setToolTip(
+            "可选。目标英雄连续选择失败时才改用此英雄；\n"
+            "选择“不设置”则继续使用原来的坐标网格应急兜底。"
+        )
+        if self.backup_combo.lineEdit() is not None:
+            self.backup_combo.lineEdit().setPlaceholderText("不设置（可选）")
+            palette = self.backup_combo.lineEdit().palette()
+            palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#74899e"))
+            self.backup_combo.lineEdit().setPalette(palette)
+        backup_completer = self.backup_combo.completer()
+        if backup_completer is not None:
+            backup_completer.setFilterMode(Qt.MatchFlag.MatchContains)
+            backup_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+            backup_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+            backup_popup = backup_completer.popup()
+            if backup_popup is not None:
+                backup_popup.setItemDelegate(ComboItemDelegate(backup_popup))
+        backup_field.addWidget(self.backup_combo)
+
         config_row.addLayout(difficulty_field, 1)
+        config_row.addLayout(backup_field, 1)
         config_row.addLayout(hero_field, 1)
 
         self.hero_preview = QLabel("无卡片")
@@ -1565,6 +1601,7 @@ class MainWindow(QMainWindow):
         self.btn_force_stop.clicked.connect(self._on_force_stop)
         self.btn_open_log.clicked.connect(self._on_open_log)
         self.hero_combo.currentTextChanged.connect(self._on_hero_changed)
+        self.backup_combo.currentTextChanged.connect(self._on_config_changed)
         self.difficulty_combo.currentIndexChanged.connect(self._on_config_changed)
         self.chk_close_game.toggled.connect(self._on_config_changed)
         self.chk_key_only.toggled.connect(self._on_key_only_toggled)
@@ -1592,6 +1629,10 @@ class MainWindow(QMainWindow):
         if self.hero_combo.findText(hero) < 0:
             self.hero_combo.addItem(hero)
         self.hero_combo.setCurrentText(hero)
+        backup = str(settings.get("backup_hero") or "").strip()
+        if backup and self.backup_combo.findText(backup) < 0:
+            self.backup_combo.addItem(backup)
+        self.backup_combo.setCurrentText(backup or BACKUP_NONE_LABEL)
         idx = self.difficulty_combo.findData(int(settings.get("difficulty", 1)))
         if idx >= 0:
             self.difficulty_combo.setCurrentIndex(idx)
@@ -1609,6 +1650,12 @@ class MainWindow(QMainWindow):
             return int(value)
         except Exception:
             return 1
+
+    def _selected_backup_hero(self) -> str:
+        text = self.backup_combo.currentText().strip()
+        if not text or text == BACKUP_NONE_LABEL:
+            return ""
+        return text
 
     def _difficulty_label(self, n: int) -> str:
         return difficulty_name(int(n)) or str(int(n))
@@ -1657,7 +1704,7 @@ class MainWindow(QMainWindow):
         if not self._loading_config:
             self._mark_config_dirty()
 
-    def _on_config_changed(self, _index: int) -> None:
+    def _on_config_changed(self, _value: object = None) -> None:
         if not self._loading_config:
             self._mark_config_dirty()
 
@@ -1681,12 +1728,37 @@ class MainWindow(QMainWindow):
                 f"找不到 assets/hero_{hero}.png，请先补充英雄卡片。",
             )
             return False
+        backup_hero = self._selected_backup_hero()
+        if backup_hero:
+            if backup_hero == hero:
+                QMessageBox.warning(
+                    self,
+                    "备用英雄重复",
+                    "备用英雄不能与目标英雄相同。\n请重新选择，或设为“不设置”。",
+                )
+                return False
+            if backup_hero not in self.heroes:
+                QMessageBox.warning(
+                    self,
+                    "备用英雄不存在",
+                    f"备用英雄“{backup_hero}”不在英雄卡片库中。\n"
+                    "请从下拉列表里选择，或设为“不设置”。",
+                )
+                return False
+            if hero_card_path(backup_hero, self.project_root) is None:
+                QMessageBox.warning(
+                    self,
+                    "缺少备用英雄卡片",
+                    f"找不到 assets/hero_{backup_hero}.png，请先补充英雄卡片。",
+                )
+                return False
         difficulty = self._current_difficulty()
         try:
             write_run_mode(
                 hero,
                 difficulty,
                 self.project_root,
+                backup_hero=backup_hero,
                 close_game_on_stop=self.chk_close_game.isChecked(),
             )
         except Exception as exc:
@@ -1726,12 +1798,17 @@ class MainWindow(QMainWindow):
 
     def _reload_hero_library(self, select_name: str = "", warning: str = "") -> None:
         previous = self.hero_combo.currentText().strip()
+        previous_backup = self._selected_backup_hero()
         self.heroes = load_heroes(self.project_root)
         self._loading_config = True
         self.hero_combo.blockSignals(True)
+        self.backup_combo.blockSignals(True)
         self.hero_combo.clear()
         self.hero_combo.addItems(self.heroes)
+        self.backup_combo.clear()
+        self.backup_combo.addItems([BACKUP_NONE_LABEL] + list(self.heroes))
         self.hero_combo.blockSignals(False)
+        self.backup_combo.blockSignals(False)
         target = ""
         if select_name and select_name in self.heroes:
             target = select_name
@@ -1741,6 +1818,10 @@ class MainWindow(QMainWindow):
             target = self.heroes[0]
         if target:
             self.hero_combo.setCurrentText(target)
+        backup_target = (
+            previous_backup if previous_backup in self.heroes else ""
+        )
+        self.backup_combo.setCurrentText(backup_target or BACKUP_NONE_LABEL)
         self._loading_config = False
         self._update_hero_preview()
         if select_name:
@@ -2312,10 +2393,12 @@ class MainWindow(QMainWindow):
             return
 
         mode_text = "循环模式" if mode == "loop" else "单局模式"
+        backup_text = self._selected_backup_hero() or BACKUP_NONE_LABEL
         self.statusBar().showMessage(f"运行中 · {mode_text} · PID {pid}")
         self._add_log_line(
             f"[GUI] 已启动 {mode_text}（PID {pid}），配置："
-            f"{self.hero_combo.currentText().strip()} / {self._difficulty_label(self._current_difficulty())}",
+            f"{self.hero_combo.currentText().strip()} / 备用 {backup_text}"
+            f" / {self._difficulty_label(self._current_difficulty())}",
             key=True,
         )
 

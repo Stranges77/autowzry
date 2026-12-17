@@ -57,16 +57,17 @@ class ConfigStoreTest(unittest.TestCase):
     def test_read_default_skips_commented_hero(self):
         got = config_store.read_run_mode(self.root)
         self.assertEqual(got["hero"], "云缨")
+        self.assertEqual(got["backup_hero"], "")
         self.assertEqual(got["difficulty"], 1)
         self.assertFalse(got["close_game_on_stop"])
 
     def test_write_run_mode_roundtrip_and_exec(self):
         config_store.write_run_mode(
-            "瑶", 3, self.root, close_game_on_stop=True
+            "瑶", 3, self.root, backup_hero="云缨", close_game_on_stop=True
         )
         # 重复保存不能产生两个块
         config_store.write_run_mode(
-            "瑶", 3, self.root, close_game_on_stop=True
+            "瑶", 3, self.root, backup_hero="云缨", close_game_on_stop=True
         )
         path = self.root / "configs" / "WZRY.0.运行模式.txt"
         raw = path.read_bytes()
@@ -76,10 +77,12 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertEqual(text.count(config_store.GUI_BLOCK_END), 1)
         self.assertIn("s1 = 30", text)
         self.assertIn("self.保留的旧配置 = False", text)
+        self.assertIn('self.备用英雄 = "云缨"', text)
         self.assertEqual(
             config_store.read_run_mode(self.root),
             {
                 "hero": "瑶",
+                "backup_hero": "云缨",
                 "difficulty": 3,
                 "close_game_on_stop": True,
             },
@@ -102,6 +105,7 @@ class ConfigStoreTest(unittest.TestCase):
                 continue
             exec(compile(line, "<run-mode>", "exec"), ns)
         self.assertEqual(obj.刷熟练度英雄, "瑶")
+        self.assertEqual(obj.备用英雄, "云缨")
         self.assertEqual(obj.人机难度, 3)
         self.assertFalse(obj.青铜段位)
         self.assertTrue(obj.停止时关闭游戏)
@@ -111,6 +115,14 @@ class ConfigStoreTest(unittest.TestCase):
             config_store.write_run_mode("不存在", 1, self.root)
         with self.assertRaises(ValueError):
             config_store.write_run_mode("云缨", 9, self.root)
+        with self.assertRaises(ValueError):
+            config_store.write_run_mode(
+                "云缨", 1, self.root, backup_hero="不存在"
+            )
+        with self.assertRaises(ValueError):
+            config_store.write_run_mode(
+                "云缨", 1, self.root, backup_hero="云缨"
+            )
 
     def test_detect_bundled_adb(self):
         adb = self.root / "tools" / "adb" / "adb.exe"

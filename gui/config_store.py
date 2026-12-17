@@ -3,7 +3,7 @@
 可视化启动器用到的文件读写：
   - gui/gui_config.json  : 自动化 Python / ADB / 设备地址
   - assets/hero_cards.csv: 英雄列表
-  - configs/WZRY.0.运行模式.txt : 英雄 / 人机难度 / 结束后是否关游戏
+  - configs/WZRY.0.运行模式.txt : 目标英雄 / 备用英雄 / 人机难度 / 结束后是否关游戏
   - runtime/循环统计.txt        : 对局统计（读取）
 """
 from __future__ import annotations
@@ -21,6 +21,8 @@ from typing import Any, Dict, List, Optional, Tuple
 GUI_BLOCK_START = "# >>> GUI 设置（由可视化界面维护，下一局生效）"
 GUI_BLOCK_END = "# <<< GUI 设置"
 DEFAULT_HERO = "云缨"
+DEFAULT_BACKUP_HERO = ""
+BACKUP_NONE_LABEL = "不设置"
 DIFFICULTY_OPTIONS = [
     (1, "倔强青铜"),
     (2, "荣耀黄金"),
@@ -34,6 +36,7 @@ RUNTIME_DIR_NAME = "runtime"
 
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _HERO_RE = re.compile(r'^self\.刷熟练度英雄\s*=\s*(["\'])(.*?)\1')
+_BACKUP_HERO_RE = re.compile(r'^self\.备用英雄\s*=\s*(["\'])(.*?)\1')
 _DIFF_RE = re.compile(r"^self\.人机难度\s*=\s*(\d+)")
 _CLOSE_GAME_RE = re.compile(
     r"^self\.停止时关闭游戏\s*=\s*(True|False|true|false|1|0)\b"
@@ -218,9 +221,10 @@ def get_runtime_dir(project_root: Optional[Path] = None) -> Path:
 
 
 def read_run_mode(project_root: Optional[Path] = None) -> Dict[str, Any]:
-    """读取当前生效的英雄/难度/结束选项（跳过注释，后面的赋值优先）。"""
+    """读取当前生效的目标英雄/备用英雄/难度/结束选项（跳过注释，后面赋值优先）。"""
     path = get_run_mode_path(project_root)
     hero = DEFAULT_HERO
+    backup_hero = DEFAULT_BACKUP_HERO
     difficulty = 1
     close_game_on_stop = False
     if path.is_file():
@@ -235,6 +239,9 @@ def read_run_mode(project_root: Optional[Path] = None) -> Dict[str, Any]:
             m = _HERO_RE.match(stripped)
             if m:
                 hero = m.group(2)
+            m = _BACKUP_HERO_RE.match(stripped)
+            if m:
+                backup_hero = m.group(2).strip()
             m = _DIFF_RE.match(stripped)
             if m:
                 try:
@@ -248,6 +255,7 @@ def read_run_mode(project_root: Optional[Path] = None) -> Dict[str, Any]:
                 close_game_on_stop = m.group(1).lower() in ("true", "1")
     return {
         "hero": hero,
+        "backup_hero": backup_hero,
         "difficulty": difficulty,
         "close_game_on_stop": close_game_on_stop,
     }
@@ -258,18 +266,27 @@ def write_run_mode(
     difficulty: int,
     project_root: Optional[Path] = None,
     *,
+    backup_hero: str = DEFAULT_BACKUP_HERO,
     close_game_on_stop: bool = False,
 ) -> Path:
     """
-    把英雄/难度/结束选项写进 configs/WZRY.0.运行模式.txt 末尾的 GUI 管理块。
+    把目标英雄/备用英雄/难度/结束选项写进 WZRY.0.运行模式.txt 末尾的 GUI 管理块。
     保留文件里原有的注释和其他配置；重复保存只保留一个 GUI 块。
     注意：文件按行顺序执行，写在末尾的赋值会覆盖前面的同名赋值。
     """
     hero = (hero or "").strip()
+    backup_hero = (backup_hero or "").strip()
     if not hero:
         raise ValueError("英雄名不能为空")
     if hero_card_path(hero, project_root) is None:
         raise ValueError(f"没有找到英雄卡片模板: assets/hero_{hero}.png")
+    if backup_hero:
+        if backup_hero == hero:
+            raise ValueError("备用英雄不能与目标英雄相同")
+        if hero_card_path(backup_hero, project_root) is None:
+            raise ValueError(
+                f"没有找到备用英雄卡片模板: assets/hero_{backup_hero}.png"
+            )
     difficulty = int(difficulty)
     if difficulty not in (1, 2, 3, 4, 5):
         raise ValueError("人机难度必须是 1~5")
@@ -299,9 +316,11 @@ def write_run_mode(
         out_lines.append("")
 
     hero_literal = json.dumps(hero, ensure_ascii=False)
+    backup_literal = json.dumps(backup_hero, ensure_ascii=False)
     out_lines.extend([
         GUI_BLOCK_START,
         f"self.刷熟练度英雄 = {hero_literal}",
+        f"self.备用英雄 = {backup_literal}",
         f"self.人机难度 = {difficulty}",
         "self.青铜段位 = (self.人机难度 == 1)",
         f"self.停止时关闭游戏 = {bool(close_game_on_stop)}",

@@ -42,6 +42,9 @@ def main() -> int:
     win = MainWindow(auto_check_adb=False)
     assert not win.windowIcon().isNull(), "窗口图标没有加载"
     assert any(size.width() == 256 for size in win.windowIcon().availableSizes())
+    assert win.backup_combo.isEditable(), "备用英雄下拉框不可搜索"
+    assert win.backup_combo.itemText(0) == "不设置"
+    assert win.backup_combo.findText("云缨") > 0
     assert (
         win.log_view.lineWrapMode()
         == QPlainTextEdit.LineWrapMode.WidgetWidth
