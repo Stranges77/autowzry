@@ -58,6 +58,7 @@ gui/gui_config.json
 /tpl*.png
 *.pngtmp/
 *.bak
+*.lnk
 
 # Local secrets
 .env

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#07111b"/>
+      <stop offset="0.58" stop-color="#10263a"/>
+      <stop offset="1" stop-color="#173650"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.52">
+      <stop offset="0" stop-color="#2c8aa8" stop-opacity="0.46"/>
+      <stop offset="1" stop-color="#0d1d2b" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff0ad"/>
+      <stop offset="0.44" stop-color="#ffd76b"/>
+      <stop offset="1" stop-color="#d78a24"/>
+    </linearGradient>
+    <linearGradient id="cyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b8fff1"/>
+      <stop offset="1" stop-color="#3cc8d3"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#020810" flood-opacity="0.55"/>
+    </filter>
+    <filter id="markGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#020810" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bg)" filter="url(#shadow)"/>
+  <rect x="25.5" y="25.5" width="461" height="461" rx="106.5" fill="url(#glow)"/>
+  <rect x="36" y="36" width="440" height="440" rx="96" fill="none" stroke="#31546e" stroke-width="6" opacity="0.72"/>
+  <path d="M76 154C136 66 278 42 423 94" fill="none" stroke="#7fe4ef" stroke-width="4" opacity="0.22" stroke-linecap="round"/>
+
+  <g filter="url(#markGlow)">
+    <path d="M122 166L189 354L256 232L323 354L390 166"
+          fill="none" stroke="url(#gold)" stroke-width="62"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M256 94L289 131L256 168L223 131Z" fill="url(#cyan)"/>
+    <path d="M256 112L272 131L256 150L240 131Z" fill="#f2ffff" opacity="0.68"/>
+  </g>
+</svg>

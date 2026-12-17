@@ -29,6 +29,7 @@ from PySide6.QtGui import (  # noqa: E402
     QDesktopServices,
     QFont,
     QFontDatabase,
+    QIcon,
     QImage,
     QPainter,
     QPainterPath,
@@ -107,6 +108,30 @@ from gui.runner import (  # noqa: E402
 
 
 _GUI_ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def load_app_icon() -> QIcon:
+    for name in ("autowzry.ico", "autowzry-256.png", "autowzry.svg"):
+        path = _GUI_ASSETS / name
+        if path.is_file():
+            return QIcon(str(path))
+    return QIcon()
+
+
+def set_windows_app_id() -> None:
+    """让 Windows 任务栏使用本程序图标，而不是 pythonw.exe 的图标。"""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "autowzry.desktop"
+        )
+    except Exception:
+        pass
+
+
 APP_QSS = """
 QMainWindow#mainWindow, QWidget#root {
     background: #0b1117;
@@ -1144,6 +1169,7 @@ class MainWindow(QMainWindow):
         super().__init__(parent)
         self.setObjectName("mainWindow")
         self.setWindowTitle("autowzry · 王者荣耀刷熟练度")
+        self.setWindowIcon(load_app_icon())
         self.resize(1180, 800)
         self.setMinimumSize(980, 680)
 
@@ -2472,8 +2498,10 @@ def enable_dark_titlebar(window: QMainWindow) -> None:
 
 
 def main(argv: Optional[List[str]] = None) -> int:
+    set_windows_app_id()
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName("autowzry 可视化启动器")
+    app.setWindowIcon(load_app_icon())
     app.setStyle("Fusion")
     app.setStyleSheet(APP_QSS)
     app.setFont(QFont("Microsoft YaHei UI", 9))

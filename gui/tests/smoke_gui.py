@@ -40,6 +40,8 @@ def main() -> int:
     assert received == ["bridge-thread-ok"], "跨线程信号未送达主线程"
 
     win = MainWindow(auto_check_adb=False)
+    assert not win.windowIcon().isNull(), "窗口图标没有加载"
+    assert any(size.width() == 256 for size in win.windowIcon().availableSizes())
     assert (
         win.log_view.lineWrapMode()
         == QPlainTextEdit.LineWrapMode.WidgetWidth

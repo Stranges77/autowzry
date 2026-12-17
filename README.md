@@ -141,6 +141,23 @@ python wzry.py configs/config.win.yaml
 python tools/run_one_match.py
 ```
 
+### 5. 自定义图标快捷方式
+
+GUI 会加载 `gui/assets/autowzry.ico`，任务栏和窗口标题栏显示专用图标。Windows 中 `.py` 文件的资源管理器图标由 Python 文件关联决定，不能由脚本单独替换；需要桌面图标时，可生成指向启动器的快捷方式：
+
+```powershell
+pwsh -NoProfile -File tools\create_shortcut.ps1 `
+  -Target ".\启动-可视化界面.bat" `
+  -Destination ".\autowzry.lnk" `
+  -Icon ".\gui\assets\autowzry.ico"
+```
+
+图标源文件为 `gui/assets/autowzry.svg`，修改后可重新生成 PNG/ICO：
+
+```powershell
+.\.gui-venv\Scripts\python.exe -B tools\build_icon.py
+```
+
 完整操作教程见 [docs/使用说明.md](docs/使用说明.md)。
 
 ## 常用配置
