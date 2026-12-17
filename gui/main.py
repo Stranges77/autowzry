@@ -1451,9 +1451,9 @@ class MainWindow(QMainWindow):
             "未勾选：打完本局后只退出脚本，保留王者荣耀当前画面\n"
             "勾选：退出脚本时同时关闭游戏并断开设备"
         )
+        save_row.addWidget(self.btn_fallback_settings)
         save_row.addWidget(self.btn_save_config)
         save_row.addWidget(self.btn_add_hero)
-        save_row.addWidget(self.btn_fallback_settings)
         save_row.addWidget(self.config_status)
         save_row.addStretch(1)
         save_row.addWidget(self.chk_close_game)
