@@ -1450,8 +1450,8 @@ class MainWindow(QMainWindow):
         backup_field.addWidget(self.backup_combo)
 
         config_row.addLayout(difficulty_field, 1)
-        config_row.addLayout(backup_field, 1)
         config_row.addLayout(hero_field, 1)
+        config_row.addLayout(backup_field, 1)
 
         self.hero_preview = QLabel("无卡片")
         self.hero_preview.setObjectName("heroPreview")
