@@ -68,6 +68,18 @@ def main() -> int:
     app.processEvents()
     assert win.toast_label.isVisible(), "连接成功后的轻量提示没有显示"
     assert "已连接模拟器" in win.toast_label.text()
+    row_widgets = (
+        win.btn_fallback_settings,
+        win.btn_add_hero,
+        win.chk_close_game,
+        win.config_status,
+        win.btn_save_config,
+    )
+    row_left = [
+        widget.mapTo(win.centralWidget(), widget.rect().topLeft()).x()
+        for widget in row_widgets
+    ]
+    assert row_left == sorted(row_left), f"配置底栏顺序异常: {row_left}"
     win._show_fallback_panel()
     app.processEvents()
     assert win.fallback_panel.isVisible(), "备用英雄折叠面板没有展开"
