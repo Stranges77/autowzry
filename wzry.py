@@ -442,6 +442,7 @@ class wzry_task:
         self.停止时关闭游戏 = False
         self.对战结束返回房间 = True
         self.内置循环 = False  # 兼容旧参数；当前版本不按时间自动停止
+        self._健康系统触发停止 = False  # 检测到强制休息/健康系统后停止脚本，不自动重试
         #
         # 参数列表初始化
         self.对战模式 = "5v5匹配" if init else self.对战模式
@@ -2693,9 +2694,10 @@ class wzry_task:
 
     def 健康系统_常用命令(self):
         if self.健康系统():
-            self.APPOB.关闭APP()
-            content = "检测到健康系统"
-            return self.创建同步文件(content)
+            self._健康系统触发停止 = True
+            TimeECHO("检测到健康系统强制休息提示：停止脚本，不会自动重新匹配")
+            TimeECHO("请休息结束后手动重新启动脚本")
+            return True
         else:
             return False
 
@@ -2949,6 +2951,10 @@ class wzry_task:
             # >>> 设备状态调整
             if self.Tool.stopnow():
                 return self.END("循环前, Tool检测到终止文件")
+            if getattr(self, "_健康系统触发停止", False):
+                return self.END("检测到健康系统强制休息，脚本已停止，请稍后手动启动")
+            if self.健康系统_常用命令():
+                return self.END("检测到健康系统强制休息，脚本已停止，请稍后手动启动")
             # ------------------------------------------------------------------------------
             # ------------------------------------------------------------------------------
             # 健康系统禁赛、系统卡住、连接失败等原因导致check_run_status不通过，这里统一处理
@@ -2969,12 +2975,12 @@ class wzry_task:
                 #
                 content = "".join(str(x) for x in self.Tool.readfile(self.Tool.独立同步文件))
                 TimeECHO(f"开始处理恢复标记,原因:{content}")
-                self.APPOB.关闭APP()
-                TimeECHO("单账号设备重置完成")
                 self.Tool.removefile(self.Tool.独立同步文件)
                 if "健康系统" in content:
-                    TimeECHO("健康系统导致的同步, sleep 5 min 再继续执行")
-                    sleep(5*60)
+                    self._健康系统触发停止 = True
+                    return self.END("检测到健康系统强制休息，脚本已停止，请稍后手动启动")
+                self.APPOB.关闭APP()
+                TimeECHO("单账号设备重置完成")
                 #
                 # 检测账号登录状况
                 if os.path.exists(self.重新登录FILE):
@@ -2985,6 +2991,8 @@ class wzry_task:
                         return self.END(content=content)
                     TimeECHO("登录标记仍存在，尝试重新登录")
                 self.重启并登录()
+                if getattr(self, "_健康系统触发停止", False):
+                    return self.END("检测到健康系统强制休息，脚本已停止，请稍后手动启动")
                 if not self.check_run_status():
                     sleep(20)
                     continue
@@ -3072,10 +3080,14 @@ class wzry_task:
                             self.进入大厅()
                     else:
                         self.进入大厅()
+            if getattr(self, "_健康系统触发停止", False):
+                return self.END("检测到健康系统强制休息，脚本已停止，请稍后手动启动")
             # ------------------------------------------------------------------------------
             # 开始对局
             self.当前状态 = "对战状态"
             self.进行人机匹配对战循环()
+            if getattr(self, "_健康系统触发停止", False):
+                return self.END("检测到健康系统强制休息，脚本已停止，请稍后手动启动")
             # ------------------------------------------------------------------------------
             # 如果计算过程中对参数进行了更改，这里可以记录最新的参数
             self.构建循环参数(self.上循环参数)

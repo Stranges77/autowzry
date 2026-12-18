@@ -146,10 +146,6 @@ class ConfigStoreTest(unittest.TestCase):
             ["上官婉儿"],
         )
         self.assertEqual(
-            config_store.resolve_hero_alias("蚩姹", heroes),
-            "蚩奼",
-        )
-        self.assertEqual(
             config_store.search_hero_names("安其拉", heroes),
             ["安琪拉"],
         )
@@ -160,6 +156,9 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertNotIn("hour_in_span", source)
         self.assertNotIn("当前运行时段结束", source)
         self.assertNotIn("只战一天", source)
+        self.assertIn("_健康系统触发停止", source)
+        self.assertIn("检测到健康系统强制休息提示", source)
+        self.assertNotIn("sleep(5*60)", source)
 
 
 class StopPolicyTest(unittest.TestCase):

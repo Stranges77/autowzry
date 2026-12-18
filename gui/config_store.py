@@ -211,20 +211,6 @@ def normalize_hero_text(text: str) -> str:
     ).casefold()
 
 
-def resolve_hero_alias(query: str, heroes: List[str]) -> str:
-    """返回唯一匹配的正式英雄名（支持常见异体字/错字别名）；无匹配返回空字符串。"""
-    normalized = normalize_hero_text(query)
-    if not normalized:
-        return ""
-    alias = HERO_NAME_ALIASES.get(normalized)
-    if alias and alias in heroes:
-        return alias
-    for hero in heroes:
-        if normalize_hero_text(hero) == normalized:
-            return hero
-    return ""
-
-
 def search_hero_names(query: str, heroes: List[str]) -> List[str]:
     """
     输入任意关键字即时筛选英雄：

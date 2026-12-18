@@ -115,7 +115,11 @@ def main() -> int:
     original_hero = win.hero_combo.currentText()
     win._on_hero_search_edited("蚩")
     assert "蚩奼" in win._hero_search_model.stringList()
+    win.hero_combo.setEditText("蚩姹")
     win._on_hero_search_edited("蚩姹")
+    assert win.hero_combo.currentText() == "蚩姹"
+    assert win._hero_search_model.stringList() == ["蚩奼"]
+    win._on_hero_completion_activated("蚩奼")
     assert win.hero_combo.currentText() == "蚩奼"
     assert not win.hero_preview.pixmap().isNull()
     win.hero_combo.setEditText("上官")

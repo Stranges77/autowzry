@@ -93,7 +93,6 @@ from gui.config_store import (  # noqa: E402
     load_heroes,
     load_runtime_paths,
     read_run_mode,
-    resolve_hero_alias,
     save_runtime_paths,
     search_hero_names,
     write_run_mode,
@@ -1644,19 +1643,9 @@ class MainWindow(QMainWindow):
         query: str,
         pool: List[str],
     ) -> None:
-        """根据输入关键字即时更新候选；唯一别名会直接改成卡片库正式名称。"""
+        """根据输入关键字即时更新候选；只展示候选，不改写输入框中的任何文字。"""
         query = (query or "").strip()
         popup = completer.popup()
-        hero_pool = [name for name in pool if name != BACKUP_NONE_LABEL]
-        canonical = resolve_hero_alias(query, hero_pool)
-        if canonical and query and query != canonical:
-            model.setStringList([canonical])
-            completer.setCompletionPrefix("")
-            if popup is not None:
-                popup.hide()
-            combo.setEditText(canonical)
-            return
-
         matches = search_hero_names(query, pool)
         model.setStringList(matches)
         completer.setCompletionPrefix("")
