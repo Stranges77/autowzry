@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,6 +24,14 @@ GUI_BLOCK_END = "# <<< GUI 设置"
 DEFAULT_HERO = "云缨"
 DEFAULT_BACKUP_HERO = ""
 BACKUP_NONE_LABEL = "不设置"
+# 游戏内罕见字/常见输入误写 → 卡片库中的正式英雄名
+HERO_NAME_ALIASES = {
+    "蚩姹": "蚩奼",
+    "云樱": "云缨",
+    "安其拉": "安琪拉",
+    "司空镇": "司空震",
+    "阿古多": "阿古朵",
+}
 DIFFICULTY_OPTIONS = [
     (1, "倔强青铜"),
     (2, "荣耀黄金"),
@@ -193,6 +202,63 @@ def load_heroes(project_root: Optional[Path] = None) -> List[str]:
                     seen.add(name)
                     names.append(name)
     return names
+
+
+def normalize_hero_text(text: str) -> str:
+    """统一全半角/大小写并去掉输入中的空格，供英雄搜索使用。"""
+    return "".join(
+        unicodedata.normalize("NFKC", str(text or "")).split()
+    ).casefold()
+
+
+def resolve_hero_alias(query: str, heroes: List[str]) -> str:
+    """返回唯一匹配的正式英雄名（支持常见异体字/错字别名）；无匹配返回空字符串。"""
+    normalized = normalize_hero_text(query)
+    if not normalized:
+        return ""
+    alias = HERO_NAME_ALIASES.get(normalized)
+    if alias and alias in heroes:
+        return alias
+    for hero in heroes:
+        if normalize_hero_text(hero) == normalized:
+            return hero
+    return ""
+
+
+def search_hero_names(query: str, heroes: List[str]) -> List[str]:
+    """
+    输入任意关键字即时筛选英雄：
+      1. 正式名完全匹配 / 别名纠正优先；
+      2. 英雄名包含关键字；
+      3. 两字以上且只有单个字误写时，给出同首字、长度接近的少量候选项。
+    """
+    normalized = normalize_hero_text(query)
+    if not normalized:
+        return []
+    alias = HERO_NAME_ALIASES.get(normalized)
+    exact = [
+        hero for hero in heroes
+        if normalize_hero_text(hero) == normalized
+    ]
+    contains = [
+        hero for hero in heroes
+        if normalized in normalize_hero_text(hero)
+    ]
+    result: List[str] = []
+    for hero in ([alias] if alias in heroes else []) + exact + contains:
+        if hero not in result:
+            result.append(hero)
+    if result:
+        return result
+    if len(normalized) >= 2:
+        first = normalized[0]
+        near = [
+            hero for hero in heroes
+            if normalize_hero_text(hero)[:1] == first
+            and abs(len(normalize_hero_text(hero)) - len(normalized)) <= 1
+        ]
+        return near[:8]
+    return []
 
 
 def hero_card_path(hero: str, project_root: Optional[Path] = None) -> Optional[Path]:

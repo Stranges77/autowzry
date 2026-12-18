@@ -23,7 +23,18 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QRectF, Qt, QThread, QTimer, QUrl, Signal  # noqa: E402
+from PySide6.QtCore import (  # noqa: E402
+    QEvent,
+    QObject,
+    QPoint,
+    QRectF,
+    QStringListModel,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    Signal,
+)
 from PySide6.QtGui import (  # noqa: E402
     QColor,
     QDesktopServices,
@@ -81,7 +92,9 @@ from gui.config_store import (  # noqa: E402
     load_heroes,
     load_runtime_paths,
     read_run_mode,
+    resolve_hero_alias,
     save_runtime_paths,
+    search_hero_names,
     write_run_mode,
 )
 from gui.log_parser import LogParser, RunState, is_key_line, read_stats_file  # noqa: E402
@@ -1394,14 +1407,17 @@ class MainWindow(QMainWindow):
             palette = self.hero_combo.lineEdit().palette()
             palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#74899e"))
             self.hero_combo.lineEdit().setPalette(palette)
-        completer = self.hero_combo.completer()
-        if completer is not None:
-            completer.setFilterMode(Qt.MatchFlag.MatchContains)
-            completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-            completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-            popup = completer.popup()
-            if popup is not None:
-                popup.setItemDelegate(ComboItemDelegate(popup))
+        self._hero_search_model, self._hero_completer = (
+            self._attach_filtered_completer(
+                self.hero_combo,
+                list(self.heroes),
+                self._on_hero_completion_activated,
+            )
+        )
+        if self.hero_combo.lineEdit() is not None:
+            self.hero_combo.lineEdit().textEdited.connect(
+                self._on_hero_search_edited
+            )
         hero_field.addWidget(self.hero_combo)
 
         difficulty_field = QVBoxLayout()
@@ -1504,14 +1520,17 @@ class MainWindow(QMainWindow):
             palette = self.backup_combo.lineEdit().palette()
             palette.setColor(QPalette.ColorRole.PlaceholderText, QColor("#74899e"))
             self.backup_combo.lineEdit().setPalette(palette)
-        backup_completer = self.backup_combo.completer()
-        if backup_completer is not None:
-            backup_completer.setFilterMode(Qt.MatchFlag.MatchContains)
-            backup_completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-            backup_completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
-            backup_popup = backup_completer.popup()
-            if backup_popup is not None:
-                backup_popup.setItemDelegate(ComboItemDelegate(backup_popup))
+        self._backup_search_model, self._backup_completer = (
+            self._attach_filtered_completer(
+                self.backup_combo,
+                [BACKUP_NONE_LABEL] + list(self.heroes),
+                self._on_backup_completion_activated,
+            )
+        )
+        if self.backup_combo.lineEdit() is not None:
+            self.backup_combo.lineEdit().textEdited.connect(
+                self._on_backup_search_edited
+            )
         fallback_layout.addWidget(self.backup_combo)
 
         fallback_note = QLabel("修改后点击“保存配置”，下一局生效。")
@@ -1594,6 +1613,87 @@ class MainWindow(QMainWindow):
         self.toast_timer = QTimer(self)
         self.toast_timer.setSingleShot(True)
         self.toast_timer.timeout.connect(self.toast_label.hide)
+
+    def _attach_filtered_completer(
+        self,
+        combo: QComboBox,
+        items: List[str],
+        activated_slot,
+    ) -> Tuple[QStringListModel, QCompleter]:
+        """给可编辑下拉框安装独立的动态补全模型，避免默认模型只能做死板前缀匹配。"""
+        model = QStringListModel(items, self)
+        completer = QCompleter(model, combo)
+        completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        completer.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        # 候选列表已经由 search_hero_names 过滤，所以补全器本身只显示模型中的全部结果。
+        completer.setFilterMode(Qt.MatchFlag.MatchStartsWith)
+        completer.setCompletionPrefix("")
+        popup = completer.popup()
+        if popup is not None:
+            popup.setItemDelegate(ComboItemDelegate(popup))
+        combo.setCompleter(completer)
+        completer.activated[str].connect(activated_slot)
+        return model, completer
+
+    def _update_filtered_completions(
+        self,
+        combo: QComboBox,
+        model: QStringListModel,
+        completer: QCompleter,
+        query: str,
+        pool: List[str],
+    ) -> None:
+        """根据输入关键字即时更新候选；唯一别名会直接改成卡片库正式名称。"""
+        query = (query or "").strip()
+        popup = completer.popup()
+        hero_pool = [name for name in pool if name != BACKUP_NONE_LABEL]
+        canonical = resolve_hero_alias(query, hero_pool)
+        if canonical and query and query != canonical:
+            model.setStringList([canonical])
+            completer.setCompletionPrefix("")
+            if popup is not None:
+                popup.hide()
+            combo.setEditText(canonical)
+            return
+
+        matches = search_hero_names(query, pool)
+        model.setStringList(matches)
+        completer.setCompletionPrefix("")
+        if popup is not None:
+            popup.hide()
+        if not query or not matches:
+            return
+        completer.complete()
+        if popup is not None:
+            first = completer.completionModel().index(0, 0)
+            if first.isValid():
+                popup.setCurrentIndex(first)
+
+    def _on_hero_search_edited(self, text: str) -> None:
+        self._update_filtered_completions(
+            self.hero_combo,
+            self._hero_search_model,
+            self._hero_completer,
+            text,
+            list(self.heroes),
+        )
+
+    def _on_hero_completion_activated(self, text: str) -> None:
+        self._hero_completer.setCompletionPrefix("")
+        self.hero_combo.setEditText(text)
+
+    def _on_backup_search_edited(self, text: str) -> None:
+        self._update_filtered_completions(
+            self.backup_combo,
+            self._backup_search_model,
+            self._backup_completer,
+            text,
+            [BACKUP_NONE_LABEL] + list(self.heroes),
+        )
+
+    def _on_backup_completion_activated(self, text: str) -> None:
+        self._backup_completer.setCompletionPrefix("")
+        self.backup_combo.setEditText(text)
 
     def _position_toast(self) -> None:
         toast = getattr(self, "toast_label", None)
@@ -1870,6 +1970,10 @@ class MainWindow(QMainWindow):
         self.hero_combo.addItems(self.heroes)
         self.backup_combo.clear()
         self.backup_combo.addItems([BACKUP_NONE_LABEL] + list(self.heroes))
+        self._hero_search_model.setStringList(list(self.heroes))
+        self._backup_search_model.setStringList(
+            [BACKUP_NONE_LABEL] + list(self.heroes)
+        )
         self.hero_combo.blockSignals(False)
         self.backup_combo.blockSignals(False)
         target = ""

@@ -111,6 +111,14 @@ def main() -> int:
     pix = win.grab()
     ok = pix.save(str(out))
     app.processEvents()
+    # 目标英雄搜索：关键字即时给出候选，常见误写字直接纠正到卡片库正式名称
+    original_hero = win.hero_combo.currentText()
+    win._on_hero_search_edited("蚩")
+    assert "蚩奼" in win._hero_search_model.stringList()
+    win._on_hero_search_edited("蚩姹")
+    assert win.hero_combo.currentText() == "蚩奼"
+    assert not win.hero_preview.pixmap().isNull()
+    win.hero_combo.setEditText(original_hero)
     # 超长报错必须折行，不能把横向滚动条重新撑出来
     win.log_view.appendPlainText("Traceback: " + "x" * 5000)
     app.processEvents()

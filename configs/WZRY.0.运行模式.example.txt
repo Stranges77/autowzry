@@ -7,8 +7,6 @@ self.青铜段位 = (self.人机难度 == 1)
 self.自动选择英雄 = True
 self.停止时关闭游戏 = False
 
-s1 = 30
-if self.jinristep <= s1: self.对战模式 = "5v5匹配"
-uptime = 22.9
-self.对战时间 = [0.01, uptime]
-if self.jinristep > s1: self.对战时间[1] = self.对战时间[0] + 0.1
+self.对战模式 = "5v5匹配"
+# 每日运行时段（小时）：0.01≈00:01，22.9≈22:54；可按需修改
+self.对战时间 = [0.01, 22.9]

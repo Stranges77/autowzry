@@ -131,6 +131,26 @@ class ConfigStoreTest(unittest.TestCase):
         detected = config_store._detect_adb(self.root)
         self.assertEqual(Path(detected).resolve(), adb.resolve())
 
+    def test_hero_search_keyword_and_alias(self):
+        heroes = ["云缨", "安琪拉", "蚩奼", "司空震"]
+        self.assertEqual(
+            config_store.search_hero_names("蚩", heroes),
+            ["蚩奼"],
+        )
+        self.assertEqual(
+            config_store.search_hero_names("蚩姹", heroes),
+            ["蚩奼"],
+        )
+        self.assertEqual(
+            config_store.resolve_hero_alias("蚩姹", heroes),
+            "蚩奼",
+        )
+        self.assertEqual(
+            config_store.search_hero_names("安其拉", heroes),
+            ["安琪拉"],
+        )
+        self.assertEqual(config_store.search_hero_names("", heroes), [])
+
 
 class StopPolicyTest(unittest.TestCase):
     def test_keep_close_and_legacy_markers(self):
