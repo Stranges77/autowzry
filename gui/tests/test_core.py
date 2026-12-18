@@ -164,6 +164,8 @@ class ConfigStoreTest(unittest.TestCase):
         source = (ROOT / "wzry.py").read_text(encoding="utf-8")
         self.assertIn("tpl_login_start_current.png", source)
         self.assertIn("tpl_popup_close_x.png", source)
+        self.assertIn("tpl1693446444598.png", source)
+        self.assertIn("tpl1723551024328.png", source)
         self.assertIn("def 快速登录到大厅", source)
         self.assertIn("def 等待大厅与活动弹窗稳定", source)
         self.assertNotIn("self.APPOB.重启APP(", source)

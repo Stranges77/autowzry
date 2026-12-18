@@ -577,17 +577,45 @@ class wzry_task:
     #
 
     def 关闭大厅活动弹窗(self, 屏幕=None):
-        """只关闭当前版本大厅的通用 X 弹窗，不按固定坐标盲点。"""
-        找到 = self.静默查找模板(
-            "tpl_popup_close_x.png",
-            阈值=0.88,
-            屏幕=屏幕,
-        )
-        if 找到 is None:
+        """
+        关闭当前活动弹窗或旧版更新公告的通用 X。
+        使用两套不同时期的 X 图标并尝试多个尺度，避免只适配单一版本；仍只认模板，不盲点坐标。
+        """
+        import cv2
+        屏幕 = self.截图横屏() if 屏幕 is None else 屏幕
+        小屏 = self.转960画面(屏幕)
+        if 小屏 is None:
             return False
-        分, 心 = 找到
+        区域 = (500, 0, 960, 300)
+        最佳 = None
+        for 模板文件 in ("tpl_popup_close_x.png", "tpl1693446444598.png"):
+            模板图 = self.载入模板(模板文件, 960)
+            if 模板图 is None:
+                continue
+            for 比例 in (1.0, 0.9, 1.1):
+                if abs(比例 - 1.0) < 0.01:
+                    当前模板 = 模板图
+                else:
+                    当前模板 = cv2.resize(
+                        模板图,
+                        (
+                            max(8, int(模板图.shape[1] * 比例)),
+                            max(8, int(模板图.shape[0] * 比例)),
+                        ),
+                    )
+                分, 心 = self.匹配模板(小屏, 当前模板, 区域=区域)
+                if 分 >= 0.88 and (最佳 is None or 分 > 最佳[0]):
+                    最佳 = (分, 心)
+        if 最佳 is None:
+            return False
+        分, 心960 = 最佳
+        h, w = 屏幕.shape[:2]
+        心 = (
+            int(round(心960[0] * w / 960.0)),
+            int(round(心960[1] * h / 540.0)),
+        )
         touch(心)
-        TimeECHO(f"关闭大厅活动弹窗(匹配{分:.2f})")
+        TimeECHO(f"关闭活动弹窗/更新公告(匹配{分:.2f})")
         sleep(1.5)
         return True
     #
@@ -595,11 +623,15 @@ class wzry_task:
     def 等待登录界面并点击开始(self, timeout=120):
         """冷启动后等待登录页的“开始游戏”按钮，出现后点击一次。"""
         截止 = time.time() + float(timeout)
+        上次下载提示 = 0.0
         while time.time() < 截止:
             if getattr(getattr(self, "Tool", None), "stopnow", lambda: False)():
                 return False
             屏幕 = self.截图横屏()
             if 屏幕 is not None:
+                # 更新公告/活动弹窗先关闭，避免它覆盖登录按钮或导致界面无法操作。
+                if self.关闭大厅活动弹窗(屏幕):
+                    continue
                 找到 = self.静默查找模板(
                     "tpl_login_start_current.png",
                     阈值=0.88,
@@ -611,6 +643,29 @@ class wzry_task:
                     TimeECHO(f"检测到登录界面，点击开始游戏(匹配{分:.2f})")
                     sleep(3)
                     return True
+                # 兼容真正需要下载更新包的界面：只点击一次“更新”，之后持续等待。
+                更新 = self.静默查找模板(
+                    "tpl1723551024328.png",
+                    阈值=0.86,
+                    屏幕=屏幕,
+                )
+                if 更新 is not None:
+                    分, 心 = 更新
+                    touch(心)
+                    TimeECHO(f"检测到游戏更新按钮，开始更新(匹配{分:.2f})")
+                    sleep(5)
+                    continue
+                下载中 = self.静默查找模板(
+                    "tpl1692952266315.png",
+                    阈值=0.82,
+                    屏幕=屏幕,
+                )
+                if 下载中 is not None:
+                    now = time.time()
+                    if now - 上次下载提示 >= 30:
+                        TimeECHO("游戏资源更新下载中，继续等待登录界面")
+                        上次下载提示 = now
+                    截止 = max(截止, now + 60)
             sleep(2)
         TimeECHO(f"等待登录界面超时({timeout}s)")
         return False
