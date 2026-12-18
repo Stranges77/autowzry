@@ -576,6 +576,107 @@ class wzry_task:
             self.Tool.LoopTouch(i, f"王者登录关闭按钮{i}", loop=3, savepos=False)
     #
 
+    def 关闭大厅活动弹窗(self, 屏幕=None):
+        """只关闭当前版本大厅的通用 X 弹窗，不按固定坐标盲点。"""
+        找到 = self.静默查找模板(
+            "tpl_popup_close_x.png",
+            阈值=0.88,
+            屏幕=屏幕,
+        )
+        if 找到 is None:
+            return False
+        分, 心 = 找到
+        touch(心)
+        TimeECHO(f"关闭大厅活动弹窗(匹配{分:.2f})")
+        sleep(1.5)
+        return True
+    #
+
+    def 等待登录界面并点击开始(self, timeout=120):
+        """冷启动后等待登录页的“开始游戏”按钮，出现后点击一次。"""
+        截止 = time.time() + float(timeout)
+        while time.time() < 截止:
+            if getattr(getattr(self, "Tool", None), "stopnow", lambda: False)():
+                return False
+            屏幕 = self.截图横屏()
+            if 屏幕 is not None:
+                找到 = self.静默查找模板(
+                    "tpl_login_start_current.png",
+                    阈值=0.88,
+                    屏幕=屏幕,
+                )
+                if 找到 is not None:
+                    分, 心 = 找到
+                    touch(心)
+                    TimeECHO(f"检测到登录界面，点击开始游戏(匹配{分:.2f})")
+                    sleep(3)
+                    return True
+            sleep(2)
+        TimeECHO(f"等待登录界面超时({timeout}s)")
+        return False
+    #
+
+    def 当前在大厅(self, 屏幕=None):
+        """用稳定的“对战”入口判断当前是否处于可操作大厅。"""
+        找到 = self.静默查找模板(
+            "tpl_hall_battle_new.png",
+            阈值=0.86,
+            屏幕=屏幕,
+            区域=(200, 280, 620, 500),
+        )
+        return 找到 is not None
+    #
+
+    def 等待大厅与活动弹窗稳定(self, timeout=60, 安静秒=15):
+        """
+        点击开始游戏后等待进入大厅；连续弹出的活动窗口只要通用 X 命中就关闭，
+        直到连续一段时间没有新弹窗且大厅入口持续可见。
+        """
+        截止 = time.time() + float(timeout)
+        已见大厅 = False
+        最后变化 = time.time()
+        上次诊断 = time.time()
+        while time.time() < 截止:
+            屏幕 = self.截图横屏()
+            if 屏幕 is None:
+                sleep(1.5)
+                continue
+            if self.关闭大厅活动弹窗(屏幕):
+                最后变化 = time.time()
+                已见大厅 = False
+                continue
+            if self.当前在大厅(屏幕):
+                now = time.time()
+                if not 已见大厅:
+                    已见大厅 = True
+                    最后变化 = now
+                    TimeECHO("检测到大厅，等待活动弹窗稳定")
+                elif now - 最后变化 >= float(安静秒):
+                    TimeECHO("大厅已稳定，可以继续执行")
+                    return True
+            else:
+                已见大厅 = False
+                if time.time() - 上次诊断 >= 20:
+                    import cv2
+                    os.makedirs(os.path.join(RUNTIME_DIR, "cap"), exist_ok=True)
+                    路径 = os.path.join(RUNTIME_DIR, "cap", "restart_stuck.png")
+                    ok, data = cv2.imencode(".png", 屏幕)
+                    if ok:
+                        data.tofile(路径)
+                        TimeECHO(f"等待大厅未识别到已知画面，调试截图：{路径}")
+                    上次诊断 = time.time()
+            sleep(1.5)
+        TimeECHO(f"等待进入稳定大厅超时({timeout}s)")
+        return False
+    #
+
+    def 快速登录到大厅(self, 登录超时=120, 大厅超时=60):
+        """重启 APP 后的快速登录链路：登录页 → 开始游戏 → 处理活动弹窗 → 稳定大厅。"""
+        if not self.等待登录界面并点击开始(登录超时):
+            return False
+        return self.等待大厅与活动弹窗稳定(大厅超时)
+    #
+
     def 进入大厅时遇到的复杂的关闭按钮(self):
         self.点击关闭按钮()
         sleep(2)
@@ -841,7 +942,7 @@ class wzry_task:
                 return True
         else:
             # 现在打开可能会放一段视频，这个随意点击也为了让界面换一下
-            self.Tool.touch_record_pos(record_pos=(1, 1), resolution=self.移动端.resolution, keystr=f"{fun_name(1)}.屏幕中心")
+            self.Tool.touch_record_pos(record_pos=(0, 0), resolution=self.移动端.resolution, keystr=f"{fun_name(1)}.屏幕中心")
             sleep(10)
         #
         # 点击登陆后有概率.游戏闪退
@@ -1167,7 +1268,7 @@ class wzry_task:
         return 图
     #
 
-    def 静默查找模板(self, 模板或文件, 阈值=0.84, 屏幕=None):
+    def 静默查找模板(self, 模板或文件, 阈值=0.84, 屏幕=None, 区域=None):
         """
         在 960x540 基准画面上找模板；没找到时不输出任何 NotFound 日志。
         找到返回 (分数, 实际屏幕像素坐标)，没找到返回 None。
@@ -1180,7 +1281,7 @@ class wzry_task:
         图 = self.载入模板(模板文件, 960)
         if 图 is None:
             return None
-        分, 心 = self.匹配模板(小屏, 图)
+        分, 心 = self.匹配模板(小屏, 图, 区域=区域)
         if 分 < float(阈值):
             return None
         h, w = 屏幕.shape[:2]
@@ -2510,7 +2611,12 @@ class wzry_task:
             TimeECHO(f"打开APP异常: {e}")
         sleep(20)
         try:
-            self.登录游戏()          # 处理"开始游戏"按钮/公告/年龄提示等
+            if self.快速登录到大厅():
+                self.当前界面 = "大厅中"
+                TimeECHO("闪退后快速重进大厅完成")
+            else:
+                TimeECHO("快速重进大厅未完成，进入旧版兼容登录流程")
+                self.登录游戏()          # 处理"开始游戏"按钮/公告/年龄提示等
         except Exception as e:
             TimeECHO(f"重启后登录异常: {e}")
         self.当前界面 = "未知"
@@ -2764,7 +2870,13 @@ class wzry_task:
     #
 
     def 重启APP_acce(self, sleeptime=0):
-        self.APPOB.重启APP(sleeptime=sleeptime)
+        # 不用旧版 APPOB.重启APP：它打开游戏后会无条件 sleep 120 秒。
+        # 关闭/打开各自已有固定等待，后续由状态机按实际登录页出现时机继续。
+        TimeECHO("重启APP中")
+        self.APPOB.关闭APP()
+        if sleeptime and sleeptime > 0:
+            sleep(sleeptime)
+        self.APPOB.打开APP()
         self.当前界面 = "登录界面"
         self.Tool.timelimit(timekey="当前界面", limit=60*2, init=True)
         return True
@@ -2774,7 +2886,12 @@ class wzry_task:
         bakstate = self.当前状态
         self.当前状态 = "重新启动"
         self.重启APP_acce(sleeptime=sleeptime)
-        result = self.登录游戏()
+        if self.快速登录到大厅():
+            self.当前界面 = "大厅中"
+            result = True
+        else:
+            TimeECHO("快速重进大厅未完成，进入旧版兼容登录流程")
+            result = self.登录游戏()
         self.当前状态 = bakstate
         return result
     #

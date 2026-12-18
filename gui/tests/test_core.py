@@ -160,6 +160,14 @@ class ConfigStoreTest(unittest.TestCase):
         self.assertIn("检测到健康系统强制休息提示", source)
         self.assertNotIn("sleep(5*60)", source)
 
+    def test_restart_flow_uses_current_state_templates(self):
+        source = (ROOT / "wzry.py").read_text(encoding="utf-8")
+        self.assertIn("tpl_login_start_current.png", source)
+        self.assertIn("tpl_popup_close_x.png", source)
+        self.assertIn("def 快速登录到大厅", source)
+        self.assertIn("def 等待大厅与活动弹窗稳定", source)
+        self.assertNotIn("self.APPOB.重启APP(", source)
+
 
 class StopPolicyTest(unittest.TestCase):
     def test_keep_close_and_legacy_markers(self):
