@@ -58,7 +58,7 @@ def main():
     # 与 RUN() 一致: 人机难度(1~5)是权威设置, 只有难度1没有次数限制
     task.青铜段位 = (int(getattr(task, "人机难度", 1)) == 1)
     print("本次参数: 对战模式=", task.对战模式, " 人机难度=", getattr(task, "人机难度", "?"),
-          " 刷熟练度英雄=", getattr(task, "刷熟练度英雄", "?"), " 对战时间=", task.对战时间)
+          " 刷熟练度英雄=", getattr(task, "刷熟练度英雄", "?"), " 自动停止=禁用")
     shot("one_match_00_start.png")
     t0 = time.time()
     task.进行人机匹配对战循环()

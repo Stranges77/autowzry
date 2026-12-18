@@ -118,6 +118,10 @@ def main() -> int:
     win._on_hero_search_edited("蚩姹")
     assert win.hero_combo.currentText() == "蚩奼"
     assert not win.hero_preview.pixmap().isNull()
+    win.hero_combo.setEditText("上官")
+    win._on_hero_search_edited("上官")
+    assert win.hero_combo.currentText() == "上官"
+    assert win._hero_search_model.stringList() == ["上官婉儿"]
     win.hero_combo.setEditText(original_hero)
     # 超长报错必须折行，不能把横向滚动条重新撑出来
     win.log_view.appendPlainText("Traceback: " + "x" * 5000)

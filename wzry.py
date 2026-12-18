@@ -117,7 +117,6 @@ class wzry_runinfo:
     # 主要用于保存上一步的运行信息,对本步进行调整
     def __init__(self):
         self.对战模式 = "5v5匹配"
-        self.对战时间 = [5.0, 23]
         self.runstep = -1
         self.jinristep = -1
         self.青铜段位 = False
@@ -128,7 +127,7 @@ class wzry_runinfo:
     def printinfo(self):
         TimeECHO(f"RUNINFO")
         TimeECHO(f"\t 对战模式 = {str(self.对战模式)}")
-        TimeECHO(f"\t 对战时间 = [{str(self.对战时间[0])},{str(self.对战时间[1])}]")
+        TimeECHO(f"\t 自动停止 = 已禁用（仅手动停止）")
         TimeECHO(f"\t runstep = {str(self.runstep)}")
         TimeECHO(f"\t jinristep = {str(self.jinristep)}")
         TimeECHO(f"\t 青铜段位 = {str(self.青铜段位)}")
@@ -442,11 +441,10 @@ class wzry_task:
         # 默认只退出脚本，保留游戏当前画面；可在 GUI 配置区勾选修改。
         self.停止时关闭游戏 = False
         self.对战结束返回房间 = True
-        self.内置循环 = False  # 是否每日循环执行此脚本
+        self.内置循环 = False  # 兼容旧参数；当前版本不按时间自动停止
         #
         # 参数列表初始化
         self.对战模式 = "5v5匹配" if init else self.对战模式
-        self.对战时间 = [0.1, 23.9] if init else self.对战时间
         if "运行参数.runstep" in self.Tool.var_dict.keys():
             self.runstep = int(self.Tool.var_dict["运行参数.runstep"])
         else:
@@ -512,7 +510,7 @@ class wzry_task:
             runinfo = wzry_runinfo()
         # 定义要复制的属性列表
         attributes = [
-            '对战模式', '对战时间', 'runstep', 'jinristep',
+            '对战模式', 'runstep', 'jinristep',
             '青铜段位', '标准模式',
             '触摸对战'
         ]
@@ -2914,7 +2912,6 @@ class wzry_task:
     #
 
     def RUN(self):  # 程序入口
-        self.新的一天 = False
         # 修复JAVACAP截图方向: minicap不支持时javacap返回竖屏, 需旋转为横屏
         try:
             _orig_snap = G.DEVICE.snapshot
@@ -2953,15 +2950,6 @@ class wzry_task:
             if self.Tool.stopnow():
                 return self.END("循环前, Tool检测到终止文件")
             # ------------------------------------------------------------------------------
-            #
-            if self.新的一天:
-                TimeECHO(">>>>>>>>>>>>>>>新的一天>>>>>>>>>>>>>>>>>>>>")
-                self.新的一天 = False
-                if not connect_status():
-                    self.移动端.连接设备()
-                # 参数、图片、文件等的初始化
-                self.初始化(init=False)
-                self.重启并登录(20)
             # ------------------------------------------------------------------------------
             # 健康系统禁赛、系统卡住、连接失败等原因导致check_run_status不通过，这里统一处理
             if self.Tool.存在同步文件():
@@ -2989,30 +2977,17 @@ class wzry_task:
                     sleep(5*60)
                 #
                 # 检测账号登录状况
-                startclock = self.对战时间[0]
-                endclock = self.对战时间[1]
                 if os.path.exists(self.重新登录FILE):
                     content = f"存在{self.重新登录FILE}"
                     TimeECHO(content)
                     if not self.内置循环:
                         TimeECHO("非内置循环, 结束脚本")
                         return self.END(content=content)
-                    #
-                    if self.Tool.hour_in_span(startclock, endclock) == 0:
-                        lefthour = self.Tool.hour_in_span(endclock, startclock)
-                        if lefthour >= 4:
-                            TimeECHO(f"存在[{self.重新登录FILE}],每4h重新登录一次")
-                            self.移动端.重启重连设备(4*60*60)
-                            self.Tool.timelimit(timekey="账号在线", init=True)
-                            self.重启并登录()
-                            continue
-                        else:
-                            self.移动端.重启重连设备(lefthour*60*60)
-                else:
-                    self.重启并登录()
-                    if not self.check_run_status() and self.Tool.hour_in_span(startclock, endclock) == 0:
-                        sleep(20)
-                        continue
+                    TimeECHO("登录标记仍存在，尝试重新登录")
+                self.重启并登录()
+                if not self.check_run_status():
+                    sleep(20)
+                    continue
             if self.Tool.stopnow():
                 return self.END("对战前, Tool检测到终止文件")
 
@@ -3047,40 +3022,7 @@ class wzry_task:
             if not self.check_run_status():
                 continue
             # ------------------------------------------------------------------------------
-            # 这里做一个循环的判断，夜间不自动刷任务
-            # 服务器5点刷新任务和信誉积分等
-            startclock = self.对战时间[0]
-            endclock = self.对战时间[1]
-            while self.Tool.hour_in_span(startclock, endclock) > 0 and not self.新的一天:
-                self.当前状态 = "收尾"
-                #
-                if not self.内置循环:
-                    TimeECHO("="*20)
-                    TimeECHO("当前运行时段结束, 退出脚本")
-                    return self.END(content="只战一天,本进程结束")
-                #
-                # 还有多久开始，太短则直接跳过等待了
-                leftmin = self.Tool.hour_in_span(startclock, endclock)*60.0
-                self.新的一天 = True
-                #
-                if leftmin > 60:
-                    TimeECHO("夜间停止刷游戏")
-                    self.APPOB.关闭APP()
-                elif leftmin < 10:
-                    TimeECHO("剩余%d分钟进入新的一天" % (leftmin))
-                    sleep(leftmin*60)
-                    continue
-                #
-                # 计算休息时间
-                TimeECHO("准备休息")
-                leftmin = self.Tool.hour_in_span(startclock, endclock)*60.0
-                TimeECHO("预计等待%d min ~ %3.2f h" % (leftmin, leftmin/60.0))
-                self.APPOB.关闭APP()
-                self.移动端.重启重连设备(leftmin*60)
-                # 其他
-            # 新的一天，回到开头进行初始化
-            if self.新的一天:
-                continue
+            # 不再按每日时段自动停止或夜间休眠；仅响应用户的停止请求和真正的异常恢复。
             # ------------------------------------------------------------------------------
             # 运行前统一变量
             self.Tool.var_dict["运行参数.runstep"] = self.runstep
@@ -3116,7 +3058,7 @@ class wzry_task:
             # 后续程序的控制，仍采用 self.触摸对战等参数
             self.构建循环参数(self.本循环参数)
             self.本循环参数.printinfo()
-            # 记录对战时间
+            # 重置本局计时
             self.上循环参数.printtime(init=True)
             # 这里判断和之前的对战是否相同,不同则直接则进行大厅后重新开始
             if not self.本循环参数.compare(self.上循环参数):

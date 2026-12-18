@@ -25,6 +25,7 @@ if str(ROOT) not in sys.path:
 
 from PySide6.QtCore import (  # noqa: E402
     QEvent,
+    QModelIndex,
     QObject,
     QPoint,
     QRectF,
@@ -1665,9 +1666,10 @@ class MainWindow(QMainWindow):
             return
         completer.complete()
         if popup is not None:
-            first = completer.completionModel().index(0, 0)
-            if first.isValid():
-                popup.setCurrentIndex(first)
+            # 只展示候选，不预设/高亮第一项。中文输入法按回车提交拼音时，
+            # 若候选被预选，Qt 会把“上官”误替换成“上官婉儿”。
+            popup.clearSelection()
+            popup.setCurrentIndex(QModelIndex())
 
     def _on_hero_search_edited(self, text: str) -> None:
         self._update_filtered_completions(

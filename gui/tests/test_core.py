@@ -142,6 +142,10 @@ class ConfigStoreTest(unittest.TestCase):
             ["蚩奼"],
         )
         self.assertEqual(
+            config_store.search_hero_names("上官", ["上官婉儿", "云缨"]),
+            ["上官婉儿"],
+        )
+        self.assertEqual(
             config_store.resolve_hero_alias("蚩姹", heroes),
             "蚩奼",
         )
@@ -150,6 +154,12 @@ class ConfigStoreTest(unittest.TestCase):
             ["安琪拉"],
         )
         self.assertEqual(config_store.search_hero_names("", heroes), [])
+
+    def test_runtime_has_no_time_based_auto_stop(self):
+        source = (ROOT / "wzry.py").read_text(encoding="utf-8")
+        self.assertNotIn("hour_in_span", source)
+        self.assertNotIn("当前运行时段结束", source)
+        self.assertNotIn("只战一天", source)
 
 
 class StopPolicyTest(unittest.TestCase):
