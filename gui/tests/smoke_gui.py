@@ -165,6 +165,11 @@ def main() -> int:
     )
     popup_geo = win._hero_completer.popup().geometry()
     assert popup_geo.width() == win.hero_combo.width()
+    popup_view = win._hero_completer.popup()
+    popup_model = popup_view.model()
+    visible_rows = min(5, popup_model.rowCount())
+    row_height = popup_view.visualRect(popup_model.index(0, 0)).height()
+    assert popup_geo.height() == row_height * visible_rows + popup_view.frameWidth() * 2
     assert (
         popup_geo.top() > combo_anchor.bottom()
         or popup_geo.bottom() < combo_anchor.top()

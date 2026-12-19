@@ -1730,10 +1730,12 @@ class MainWindow(QMainWindow):
         popup.setCurrentIndex(QModelIndex())
         anchor = combo.rect().translated(combo.mapToGlobal(QPoint(0, 0)))
         width = max(180, combo.width())
+        completion_model = completer.completionModel()
+        visible_rows = max(1, min(5, completion_model.rowCount()))
         row_height = popup.sizeHintForRow(0) if popup.model() is not None else 34
         row_height = max(34, int(row_height))
-        height = min(popup.height(), row_height * 5 + 16)
-        height = max(row_height + 16, height)
+        # sizeHintForRow 已包含列表项自身的上下 margin；外框只额外保留 1px 边框。
+        height = row_height * visible_rows + popup.frameWidth() * 2
         gap = 6
         x = anchor.left()
         y = anchor.bottom() + 1 + gap
