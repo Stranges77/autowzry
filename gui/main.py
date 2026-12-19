@@ -347,6 +347,10 @@ QComboBox:disabled {
     background: #0d141b;
     border-color: #1f2c39;
 }
+QComboBox[invalid="true"] {
+    background: #24171b;
+    border-color: #ef4444;
+}
 QComboBox::drop-down {
     subcontrol-origin: padding;
     subcontrol-position: top right;
@@ -575,6 +579,13 @@ QLabel#heroAddHint {
 QLabel#heroAddWarning {
     color: #fbbf24;
     font-size: 12px;
+}
+QLabel#validationError {
+    color: #f87171;
+    font-size: 12px;
+}
+QLabel#validationError[kind="warning"] {
+    color: #fbbf24;
 }
 QLabel#previewInfo {
     color: #a6b8ca;
@@ -907,6 +918,7 @@ class AddHeroDialog(QDialog):
         self._crop_box = None
         self._click_point = None
         self._source = ""
+        self._pending_overwrite_name = ""
 
         self.setObjectName("addHeroDialog")
         self.setWindowTitle("添加英雄卡片")
@@ -976,6 +988,12 @@ class AddHeroDialog(QDialog):
         self.warning_label.setWordWrap(True)
         root.addWidget(self.warning_label)
 
+        self.error_label = QLabel("")
+        self.error_label.setObjectName("validationError")
+        self.error_label.setWordWrap(True)
+        self.error_label.hide()
+        root.addWidget(self.error_label)
+
         bottom = QHBoxLayout()
         bottom.setSpacing(10)
         self.path_label = QLabel("")
@@ -994,17 +1012,37 @@ class AddHeroDialog(QDialog):
         self.btn_save.clicked.connect(self._on_save)
         self.image_label.clicked.connect(self._on_image_clicked)
         self.size_spin.valueChanged.connect(self._on_size_changed)
-        self.name_edit.textChanged.connect(self._update_path_label)
+        self.name_edit.textChanged.connect(self._on_name_changed)
 
         if initial_image_bytes:
             self._load_image_bytes(initial_image_bytes, source_label or "模拟器截图")
+
+    def _set_error(self, message: str, kind: str = "error") -> None:
+        self.error_label.setProperty("kind", kind)
+        self.error_label.style().unpolish(self.error_label)
+        self.error_label.style().polish(self.error_label)
+        self.error_label.setText(message)
+        self.error_label.show()
+
+    def _clear_error(self) -> None:
+        self.error_label.clear()
+        self.error_label.hide()
+
+    def _reset_overwrite_confirmation(self) -> None:
+        self._pending_overwrite_name = ""
+        self.btn_save.setText("保存到英雄库")
+
+    def _on_name_changed(self, *_args) -> None:
+        self._reset_overwrite_confirmation()
+        self._clear_error()
+        self._update_path_label()
 
     # ------------------------------------------------------------ image load
     def _load_image_bytes(self, data: bytes, source: str) -> None:
         try:
             image = open_image_bytes(data)
         except Exception as exc:
-            QMessageBox.warning(self, "图片无法识别", f"无法解析截图：{exc}")
+            self._set_error(f"无法解析截图：{exc}")
             return
         self._set_image(image, source)
 
@@ -1013,6 +1051,8 @@ class AddHeroDialog(QDialog):
         self._source = source
         self._crop_box = None
         self._click_point = None
+        self._reset_overwrite_confirmation()
+        self._clear_error()
         w, h = image.width, image.height
         max_w, max_h = 780, 400
         scale = min(max_w / float(w), max_h / float(h), 2.0)
@@ -1054,7 +1094,7 @@ class AddHeroDialog(QDialog):
 
     def _capture_emulator(self) -> None:
         if not self.adb_exe or not self.serial:
-            QMessageBox.warning(self, "无法截图", "当前没有可用的模拟器连接。")
+            self._set_error("当前没有可用的模拟器连接，请先连接模拟器。")
             return
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -1062,8 +1102,8 @@ class AddHeroDialog(QDialog):
         finally:
             QApplication.restoreOverrideCursor()
         if not ok:
-            QMessageBox.warning(
-                self, "模拟器截图失败", f"无法获取 {self.serial} 的画面。\n{err or ''}"
+            self._set_error(
+                f"无法获取 {self.serial} 的画面。{err or ''}".strip()
             )
             return
         self._load_image_bytes(data, f"模拟器 {self.serial}")
@@ -1083,7 +1123,7 @@ class AddHeroDialog(QDialog):
         try:
             image = open_image_file(path)
         except Exception as exc:
-            QMessageBox.warning(self, "图片无法读取", str(exc))
+            self._set_error(f"图片无法读取：{exc}")
             return
         self._set_image(image, Path(path).name)
 
@@ -1121,6 +1161,7 @@ class AddHeroDialog(QDialog):
 
     def _set_crop_box(self, box) -> None:
         self._crop_box = box
+        self._clear_error()
         self.image_label.set_crop_box(box)
         self._update_preview()
 
@@ -1162,27 +1203,26 @@ class AddHeroDialog(QDialog):
 
     def _on_save(self) -> None:
         if self._image is None:
-            QMessageBox.warning(self, "还没有截图", "请先截图或选择一张英雄列表截图。")
+            self._set_error("请先截图或选择一张英雄列表截图。")
             return
         if self._crop_box is None:
-            QMessageBox.information(self, "还没有选择头像", "请在截图上点击新英雄的方形头像。")
+            self._set_error("请在截图上点击新英雄的方形头像。")
             return
         name = self.name_edit.text().strip()
         if not name:
-            QMessageBox.warning(self, "缺少英雄名", "请输入英雄名，名称要与游戏内一致。")
+            self._set_error("请输入英雄名，名称要与游戏内一致。")
             self.name_edit.setFocus()
             return
 
         overwrite = False
         if hero_exists(name, self.project_root):
-            ans = QMessageBox.question(
-                self,
-                "覆盖英雄卡片",
-                f"英雄“{name}”已经存在，是否覆盖它的头像卡片？",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if ans != QMessageBox.StandardButton.Yes:
+            if self._pending_overwrite_name != name:
+                self._pending_overwrite_name = name
+                self.btn_save.setText("确认覆盖并保存")
+                self._set_error(
+                    f"英雄“{name}”已经存在。再次点击“确认覆盖并保存”将替换原头像卡片。",
+                    kind="warning",
+                )
                 return
             overwrite = True
 
@@ -1196,11 +1236,14 @@ class AddHeroDialog(QDialog):
                 source=self._source or "gui",
             )
         except DuplicateHeroError as exc:
-            QMessageBox.warning(self, "英雄已存在", str(exc))
+            self._reset_overwrite_confirmation()
+            self._set_error(str(exc))
             return
         except (HeroLibraryError, OSError) as exc:
-            QMessageBox.warning(self, "保存失败", str(exc))
+            self._reset_overwrite_confirmation()
+            self._set_error(f"保存失败：{exc}")
             return
+        self._clear_error()
         self.added_name = result["name"]
         self.saved_warning = result.get("warning", "")
         self.accept()
@@ -1786,7 +1829,29 @@ class MainWindow(QMainWindow):
             return ""
         return text
 
+    def _set_control_invalid(self, control: QWidget, invalid: bool) -> None:
+        control.setProperty("invalid", "true" if invalid else "false")
+        self._repolish(control)
+
+    def _show_config_error(self, message: str, detail: str = "") -> None:
+        self.config_status.setToolTip(detail or message)
+        self.config_status.setStyleSheet("color: #f87171;")
+        self.config_status.setText(message)
+
+    def _show_backup_error(self, message: str, detail: str = "") -> None:
+        self._show_fallback_panel()
+        self._set_control_invalid(self.backup_combo, True)
+        self.fallback_hint.setStyleSheet("color: #f87171;")
+        self.fallback_hint.setText(message)
+        self._show_config_error("备用英雄设置无效", detail or message)
+
+    def _clear_config_validation(self) -> None:
+        self._set_control_invalid(self.hero_combo, False)
+        self._set_control_invalid(self.backup_combo, False)
+        self._update_backup_button()
+
     def _update_backup_button(self) -> None:
+        self.fallback_hint.setStyleSheet("")
         selected = self._selected_backup_hero()
         if selected:
             self.btn_fallback_settings.setText(f"备用英雄 · {selected}")
@@ -1803,6 +1868,7 @@ class MainWindow(QMainWindow):
         self.fallback_hint.setText(hint)
 
     def _on_backup_changed(self, _text: str = "") -> None:
+        self._set_control_invalid(self.backup_combo, False)
         self._update_backup_button()
         panel = getattr(self, "fallback_panel", None)
         if panel is not None and panel.isVisible():
@@ -1853,6 +1919,7 @@ class MainWindow(QMainWindow):
         self.hero_preview.setPixmap(canvas)
 
     def _on_hero_changed(self, _text: str) -> None:
+        self._set_control_invalid(self.hero_combo, False)
         self._update_hero_preview()
         if not self._loading_config:
             self._mark_config_dirty()
@@ -1862,46 +1929,43 @@ class MainWindow(QMainWindow):
             self._mark_config_dirty()
 
     def _mark_config_dirty(self) -> None:
+        self.config_status.setToolTip("")
         self.config_status.setStyleSheet("color: #fbbf24;")
         self.config_status.setText("有未保存修改（下一局生效）")
 
     def _save_config(self, silent: bool) -> bool:
+        self._clear_config_validation()
         hero = self.hero_combo.currentText().strip()
         if not hero or hero not in self.heroes:
-            QMessageBox.warning(
-                self,
-                "英雄不存在",
-                f"英雄“{hero}”不在英雄卡片库中。\n请从下拉列表里选择一个已收录的英雄。",
+            self._set_control_invalid(self.hero_combo, True)
+            self._show_config_error(
+                "目标英雄不存在，请从候选中选择",
+                f"英雄“{hero or '空'}”不在英雄卡片库中。",
             )
             return False
         if hero_card_path(hero, self.project_root) is None:
-            QMessageBox.warning(
-                self,
-                "缺少英雄卡片",
+            self._set_control_invalid(self.hero_combo, True)
+            self._show_config_error(
+                "目标英雄缺少卡片文件",
                 f"找不到 assets/hero_{hero}.png，请先补充英雄卡片。",
             )
             return False
         backup_hero = self._selected_backup_hero()
         if backup_hero:
             if backup_hero == hero:
-                QMessageBox.warning(
-                    self,
-                    "备用英雄重复",
-                    "备用英雄不能与目标英雄相同。\n请重新选择，或设为“不设置”。",
+                self._show_backup_error(
+                    "备用英雄不能与目标英雄相同，请重新选择或设为“不设置”。",
                 )
                 return False
             if backup_hero not in self.heroes:
-                QMessageBox.warning(
-                    self,
-                    "备用英雄不存在",
-                    f"备用英雄“{backup_hero}”不在英雄卡片库中。\n"
-                    "请从下拉列表里选择，或设为“不设置”。",
+                self._show_backup_error(
+                    f"备用英雄“{backup_hero}”不存在，请从候选中选择。",
+                    f"备用英雄“{backup_hero}”不在英雄卡片库中。",
                 )
                 return False
             if hero_card_path(backup_hero, self.project_root) is None:
-                QMessageBox.warning(
-                    self,
-                    "缺少备用英雄卡片",
+                self._show_backup_error(
+                    f"备用英雄“{backup_hero}”缺少卡片文件。",
                     f"找不到 assets/hero_{backup_hero}.png，请先补充英雄卡片。",
                 )
                 return False
@@ -1915,8 +1979,14 @@ class MainWindow(QMainWindow):
                 close_game_on_stop=self.chk_close_game.isChecked(),
             )
         except Exception as exc:
-            QMessageBox.critical(self, "保存配置失败", str(exc))
+            self._set_control_invalid(self.hero_combo, False)
+            self._set_control_invalid(self.backup_combo, False)
+            self._show_config_error(
+                "保存配置失败，请检查文件权限",
+                str(exc),
+            )
             return False
+        self._clear_config_validation()
         self.config_status.setStyleSheet("color: #4ade80;")
         self.config_status.setText("已保存（下一局生效）")
         if not silent:
@@ -2434,13 +2504,15 @@ class MainWindow(QMainWindow):
         self.btn_preview.setEnabled(True)
         self.btn_preview.setText("画面预览")
         if not ok:
-            QMessageBox.warning(
-                self, "画面获取失败", f"无法获取 {serial} 的画面。\n{err or ''}"
+            self._show_toast(
+                f"无法获取 {serial} 的画面：{err or '未知错误'}",
+                "error",
+                5200,
             )
             return
         pixmap = QPixmap()
         if not pixmap.loadFromData(data):
-            QMessageBox.warning(self, "画面获取失败", "截图数据无法解析为图片。")
+            self._show_toast("截图数据无法解析为图片", "error", 4500)
             return
         dialog = PreviewDialog(serial, pixmap, self)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
@@ -2450,10 +2522,10 @@ class MainWindow(QMainWindow):
 
     def _ensure_emulator_for_start(self) -> bool:
         if not self.runtime.get("adb_exe"):
-            QMessageBox.warning(
-                self,
-                "找不到 adb",
-                "没有找到 adb.exe，请检查 gui/gui_config.json 中的 adb_exe。",
+            self._show_toast(
+                "找不到 adb.exe，请检查模拟器运行环境",
+                "error",
+                5200,
             )
             return False
         serial = self._current_serial()
@@ -2589,12 +2661,12 @@ class MainWindow(QMainWindow):
         my_pid = self.runner.pid
         others = [p for p in find_running_script_pids(self.project_root) if p != my_pid]
         if others:
-            QMessageBox.warning(
-                self,
-                "已有脚本在运行",
-                "检测到已有 autowzry 脚本正在运行（PID: "
+            self._show_toast(
+                "已有脚本在运行（PID: "
                 + ", ".join(str(p) for p in others)
-                + "）。\n请先结束它，再从这里启动。",
+                + "），请先结束它",
+                "warning",
+                5200,
             )
             return
 
@@ -2623,7 +2695,7 @@ class MainWindow(QMainWindow):
             self._running_mode = None
             self._session_start_mono = None
             self._set_running_ui(False)
-            QMessageBox.critical(self, "启动失败", str(exc))
+            self._show_toast(f"启动失败：{exc}", "error", 6000)
             return
 
         mode_text = "循环模式" if mode == "loop" else "单局模式"
@@ -2661,8 +2733,10 @@ class MainWindow(QMainWindow):
                 key=True,
             )
         else:
-            QMessageBox.warning(
-                self, "停止失败", "无法写入停止文件，请使用“强制停止”。"
+            self._show_toast(
+                "无法写入停止文件，请稍后重试或使用“强制停止”",
+                "error",
+                5200,
             )
 
     def _on_force_stop(self) -> None:
@@ -2727,7 +2801,7 @@ class MainWindow(QMainWindow):
         if not path.is_file() and legacy.is_file():
             path = legacy
         if not path.is_file():
-            QMessageBox.information(self, "日志不存在", f"没有找到日志文件：\n{path}")
+            self._show_toast("还没有生成运行日志", "info", 3500)
             return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
@@ -2827,8 +2901,10 @@ class MainWindow(QMainWindow):
                     if not self.runner.request_stop_after_match(
                         close_game=close_game
                     ):
-                        QMessageBox.warning(
-                            self, "停止失败", "无法写入停止文件，请稍后再试。"
+                        self._show_toast(
+                            "无法写入停止文件，请稍后再试",
+                            "error",
+                            4500,
                         )
                         event.ignore()
                         return

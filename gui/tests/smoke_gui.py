@@ -127,6 +127,21 @@ def main() -> int:
     assert win.hero_combo.currentText() == "上官"
     assert win._hero_search_model.stringList() == ["上官婉儿"]
     win.hero_combo.setEditText(original_hero)
+    # 配置校验只使用界面内提示，不弹系统模态框；错误名称不能写入配置
+    original_backup = win.backup_combo.currentText()
+    win.hero_combo.setEditText("不存在的英雄")
+    assert win._save_config(silent=True) is False
+    assert win.hero_combo.property("invalid") == "true"
+    assert "不存在" in win.config_status.text()
+    win.hero_combo.setEditText(original_hero)
+    win.backup_combo.setEditText("上关")
+    assert win._save_config(silent=True) is False
+    assert win.backup_combo.property("invalid") == "true"
+    assert win.fallback_panel.isVisible()
+    assert "不存在" in win.fallback_hint.text()
+    assert "备用英雄" in win.config_status.text()
+    win.backup_combo.setEditText(original_backup)
+    win._hide_fallback_panel()
     # 超长报错必须折行，不能把横向滚动条重新撑出来
     win.log_view.appendPlainText("Traceback: " + "x" * 5000)
     app.processEvents()
