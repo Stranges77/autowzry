@@ -174,6 +174,31 @@ def main() -> int:
         popup_geo.top() > combo_anchor.bottom()
         or popup_geo.bottom() < combo_anchor.top()
     )
+    win._hero_completer.popup().hide()
+    # 备用英雄候选框必须完整落在备用面板内，关闭后恢复面板原高度
+    win.backup_combo.setEditText("")
+    app.processEvents()
+    panel_base_height = win.fallback_panel.height()
+    win._reopen_backup_completions()
+    app.processEvents()
+    app.processEvents()
+    backup_popup = win._backup_completer.popup()
+    panel_origin = win.fallback_panel.mapToGlobal(QPoint(0, 0))
+    panel_rect = (
+        panel_origin.x(),
+        panel_origin.y(),
+        win.fallback_panel.width(),
+        win.fallback_panel.height(),
+    )
+    backup_geo = backup_popup.geometry()
+    assert backup_geo.left() >= panel_rect[0]
+    assert backup_geo.right() <= panel_rect[0] + panel_rect[2] - 1
+    assert backup_geo.top() >= panel_rect[1]
+    assert backup_geo.bottom() <= panel_rect[1] + panel_rect[3] - 1
+    backup_popup.hide()
+    app.processEvents()
+    app.processEvents()
+    assert win.fallback_panel.height() == panel_base_height
     win.hero_combo.setEditText(original_hero)
     win.backup_combo.setEditText(original_backup)
     app.processEvents()

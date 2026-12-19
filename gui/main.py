@@ -1534,6 +1534,7 @@ class MainWindow(QMainWindow):
         fallback_layout = QVBoxLayout(self.fallback_panel)
         fallback_layout.setContentsMargins(14, 12, 14, 12)
         fallback_layout.setSpacing(10)
+        fallback_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         fallback_header = QHBoxLayout()
         fallback_header.setSpacing(8)
         fallback_title = QLabel("目标失败时的备用英雄")
@@ -1688,6 +1689,7 @@ class MainWindow(QMainWindow):
             popup.setUniformItemSizes(True)
             popup.setTextElideMode(Qt.TextElideMode.ElideRight)
             popup.setItemDelegate(ComboItemDelegate(popup))
+            popup.installEventFilter(self)
         combo.setCompleter(completer)
         completer.activated[str].connect(activated_slot)
         return model, completer
@@ -1737,6 +1739,21 @@ class MainWindow(QMainWindow):
         # sizeHintForRow 已包含列表项自身的上下 margin；外框只额外保留 1px 边框。
         height = row_height * visible_rows + popup.frameWidth() * 2
         gap = 6
+        if (
+            combo is self.backup_combo
+            and getattr(self, "fallback_panel", None) is not None
+            and self.fallback_panel.isVisible()
+        ):
+            # 先把备用面板扩展到能完整容纳候选框，再按面板内输入框的新位置放置候选框。
+            self._fit_fallback_panel_to_popup(height)
+            anchor = combo.rect().translated(combo.mapToGlobal(QPoint(0, 0)))
+            popup.setGeometry(
+                anchor.left(),
+                anchor.bottom() + 1 + gap,
+                width,
+                height,
+            )
+            return
         x = anchor.left()
         y = anchor.bottom() + 1 + gap
         screen = combo.screen().availableGeometry() if combo.screen() is not None else None
@@ -1930,7 +1947,15 @@ class MainWindow(QMainWindow):
         self.fallback_error.setVisible(bool(backup_error))
         self._update_backup_button()
         if self.fallback_panel.isVisible():
-            self._position_fallback_panel()
+            popup = (
+                self._backup_completer.popup()
+                if hasattr(self, "_backup_completer")
+                else None
+            )
+            if popup is not None and popup.isVisible():
+                self._fit_fallback_panel_to_popup(popup.height())
+            else:
+                self._position_fallback_panel()
 
         valid = not hero_error and not backup_error
         if update_status:
@@ -1976,9 +2001,6 @@ class MainWindow(QMainWindow):
         self.fallback_hint.setText(hint)
 
     def _on_backup_changed(self, _text: str = "") -> None:
-        panel = getattr(self, "fallback_panel", None)
-        if panel is not None and panel.isVisible():
-            self._position_fallback_panel()
         if not self._loading_config:
             self._validate_config_fields(update_status=True)
 
@@ -2246,13 +2268,16 @@ class MainWindow(QMainWindow):
         else:
             self._show_fallback_panel()
 
-    def _position_fallback_panel(self) -> None:
+    def _position_fallback_panel(self, extra_height: int = 0) -> None:
         central = self.centralWidget()
         if central is None:
             return
-        self.fallback_panel.adjustSize()
         w = self.fallback_panel.width()
-        h = self.fallback_panel.height()
+        base_h = max(
+            self.fallback_panel.sizeHint().height(),
+            self.fallback_panel.minimumSizeHint().height(),
+        )
+        h = base_h + max(0, int(extra_height))
         anchor = self.btn_fallback_settings.mapTo(central, QPoint(0, 0))
         x = anchor.x() + self.btn_fallback_settings.width() - w
         x = max(8, min(x, max(8, central.width() - w - 8)))
@@ -2264,6 +2289,33 @@ class MainWindow(QMainWindow):
             y = min(below, max(8, central.height() - h - 8))
         self.fallback_panel.setGeometry(x, max(8, y), w, h)
 
+    def _fit_fallback_panel_to_popup(self, popup_height: int) -> None:
+        """临时扩展备用面板，使候选框完整落在面板边框内部。"""
+        if not self.fallback_panel.isVisible():
+            return
+        combo_bottom = self.backup_combo.mapTo(
+            self.fallback_panel, QPoint(0, self.backup_combo.height())
+        ).y()
+        base_h = max(
+            self.fallback_panel.sizeHint().height(),
+            self.fallback_panel.minimumSizeHint().height(),
+        )
+        required_h = combo_bottom + 6 + int(popup_height) + 12
+        extra = max(0, required_h - base_h)
+        self._position_fallback_panel(extra_height=extra)
+
+    def _restore_fallback_panel_size(self) -> None:
+        if not self.fallback_panel.isVisible():
+            return
+        popup = (
+            self._backup_completer.popup()
+            if hasattr(self, "_backup_completer")
+            else None
+        )
+        if popup is not None and popup.isVisible():
+            return
+        self._position_fallback_panel()
+
     def _show_fallback_panel(self) -> None:
         if self.device_panel.isVisible():
             self._hide_device_panel()
@@ -2274,6 +2326,10 @@ class MainWindow(QMainWindow):
         self._update_overlay_event_filter()
 
     def _hide_fallback_panel(self) -> None:
+        if hasattr(self, "_backup_completer"):
+            popup = self._backup_completer.popup()
+            if popup is not None and popup.isVisible():
+                popup.hide()
         panel = getattr(self, "fallback_panel", None)
         if panel is not None:
             panel.hide()
@@ -2311,6 +2367,13 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
         hero_line = self.hero_combo.lineEdit() if hasattr(self, "hero_combo") else None
         backup_line = self.backup_combo.lineEdit() if hasattr(self, "backup_combo") else None
+        backup_popup = (
+            self._backup_completer.popup()
+            if hasattr(self, "_backup_completer")
+            else None
+        )
+        if obj is backup_popup and event.type() == QEvent.Type.Hide:
+            QTimer.singleShot(0, self._restore_fallback_panel_size)
         refocus_events = (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress)
         if event.type() in refocus_events:
             if obj is hero_line:
