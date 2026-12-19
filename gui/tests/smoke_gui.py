@@ -15,8 +15,8 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import Qt  # noqa: E402
-from PySide6.QtGui import QFont  # noqa: E402
+from PySide6.QtCore import QEvent, Qt  # noqa: E402
+from PySide6.QtGui import QFocusEvent, QFont  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPlainTextEdit  # noqa: E402
 
 from gui.main import APP_QSS, Bridge, MainWindow  # noqa: E402
@@ -130,17 +130,42 @@ def main() -> int:
     # 配置校验只使用界面内提示，不弹系统模态框；错误名称不能写入配置
     original_backup = win.backup_combo.currentText()
     win.hero_combo.setEditText("不存在的英雄")
-    assert win._save_config(silent=True) is False
+    app.processEvents()
     assert win.hero_combo.property("invalid") == "true"
-    assert "不存在" in win.config_status.text()
+    assert "不存在" in win.hero_error.text()
+    assert win._save_config(silent=True) is False
+    assert "目标英雄无效" in win.config_status.text()
     win.hero_combo.setEditText(original_hero)
     win.backup_combo.setEditText("上关")
-    assert win._save_config(silent=True) is False
+    app.processEvents()
     assert win.backup_combo.property("invalid") == "true"
-    assert win.fallback_panel.isVisible()
-    assert "不存在" in win.fallback_hint.text()
+    assert "不存在" in win.fallback_error.text()
+    assert win._save_config(silent=True) is False
     assert "备用英雄" in win.config_status.text()
+    # 两个输入同时错误时，两个字段和总状态都应同时显示错误
+    win.hero_combo.setEditText("云")
+    win.backup_combo.setEditText("安琪")
+    app.processEvents()
+    assert win.hero_combo.property("invalid") == "true"
+    assert win.backup_combo.property("invalid") == "true"
+    assert "目标英雄" in win.hero_error.text()
+    assert "备用英雄" in win.fallback_error.text()
+    assert win.config_status.text() == "目标英雄和备用英雄均无效"
+    assert win.fallback_panel.isVisible()
+    # 重新聚焦输入框时，即使没有继续输入，也要重新显示当前关键字候选项
+    win._hero_completer.popup().hide()
+    QApplication.sendEvent(
+        win.hero_combo.lineEdit(),
+        QFocusEvent(QEvent.Type.FocusIn),
+    )
+    app.processEvents()
+    assert win._hero_completer.popup().isVisible()
+    assert "云缨" in win._hero_search_model.stringList()
+    win.hero_combo.setEditText(original_hero)
     win.backup_combo.setEditText(original_backup)
+    app.processEvents()
+    assert win.hero_combo.property("invalid") == "false"
+    assert win.backup_combo.property("invalid") == "false"
     win._hide_fallback_panel()
     # 超长报错必须折行，不能把横向滚动条重新撑出来
     win.log_view.appendPlainText("Traceback: " + "x" * 5000)

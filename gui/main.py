@@ -1272,6 +1272,8 @@ class MainWindow(QMainWindow):
         self._close_when_finished = False
         self._stop_after_requested = False
         self._loading_config = True
+        self._hero_validation_error = ""
+        self._backup_validation_error = ""
         self._stats: Dict[str, object] = {}
         self._stats_mtime = 0.0
         self._adb_worker: Optional[AdbWorker] = None
@@ -1461,7 +1463,12 @@ class MainWindow(QMainWindow):
             self.hero_combo.lineEdit().textEdited.connect(
                 self._on_hero_search_edited
             )
+            self.hero_combo.lineEdit().installEventFilter(self)
         hero_field.addWidget(self.hero_combo)
+        self.hero_error = QLabel("")
+        self.hero_error.setObjectName("validationError")
+        self.hero_error.setFixedHeight(17)
+        hero_field.addWidget(self.hero_error)
 
         difficulty_field = QVBoxLayout()
         difficulty_field.setSpacing(6)
@@ -1574,7 +1581,15 @@ class MainWindow(QMainWindow):
             self.backup_combo.lineEdit().textEdited.connect(
                 self._on_backup_search_edited
             )
+            self.backup_combo.lineEdit().installEventFilter(self)
         fallback_layout.addWidget(self.backup_combo)
+
+        self.fallback_error = QLabel("")
+        self.fallback_error.setObjectName("validationError")
+        self.fallback_error.setWordWrap(True)
+        self.fallback_error.setMinimumHeight(17)
+        self.fallback_error.hide()
+        fallback_layout.addWidget(self.fallback_error)
 
         fallback_note = QLabel("修改后点击“保存配置”，下一局生效。")
         fallback_note.setObjectName("panelHint")
@@ -1689,12 +1704,12 @@ class MainWindow(QMainWindow):
         """根据输入关键字即时更新候选；只展示候选，不改写输入框中的任何文字。"""
         query = (query or "").strip()
         popup = completer.popup()
-        matches = search_hero_names(query, pool)
+        matches = search_hero_names(query, pool) if query else list(pool)
         model.setStringList(matches)
         completer.setCompletionPrefix("")
         if popup is not None:
             popup.hide()
-        if not query or not matches:
+        if not matches:
             return
         completer.complete()
         if popup is not None:
@@ -1716,6 +1731,15 @@ class MainWindow(QMainWindow):
         self._hero_completer.setCompletionPrefix("")
         self.hero_combo.setEditText(text)
 
+    def _reopen_hero_completions(self) -> None:
+        self._update_filtered_completions(
+            self.hero_combo,
+            self._hero_search_model,
+            self._hero_completer,
+            self.hero_combo.currentText(),
+            list(self.heroes),
+        )
+
     def _on_backup_search_edited(self, text: str) -> None:
         self._update_filtered_completions(
             self.backup_combo,
@@ -1728,6 +1752,15 @@ class MainWindow(QMainWindow):
     def _on_backup_completion_activated(self, text: str) -> None:
         self._backup_completer.setCompletionPrefix("")
         self.backup_combo.setEditText(text)
+
+    def _reopen_backup_completions(self) -> None:
+        self._update_filtered_completions(
+            self.backup_combo,
+            self._backup_search_model,
+            self._backup_completer,
+            self.backup_combo.currentText(),
+            [BACKUP_NONE_LABEL] + list(self.heroes),
+        )
 
     def _position_toast(self) -> None:
         toast = getattr(self, "toast_label", None)
@@ -1804,7 +1837,6 @@ class MainWindow(QMainWindow):
         if backup and self.backup_combo.findText(backup) < 0:
             self.backup_combo.addItem(backup)
         self.backup_combo.setCurrentText(backup or BACKUP_NONE_LABEL)
-        self._update_backup_button()
         idx = self.difficulty_combo.findData(int(settings.get("difficulty", 1)))
         if idx >= 0:
             self.difficulty_combo.setCurrentIndex(idx)
@@ -1813,8 +1845,12 @@ class MainWindow(QMainWindow):
         )
         self._update_hero_preview()
         self._loading_config = False
-        self.config_status.setStyleSheet("color: #8ea1b6;")
-        self.config_status.setText("已加载当前配置")
+        self._validate_config_fields(update_status=False)
+        if self._hero_validation_error or self._backup_validation_error:
+            self._refresh_validation_summary()
+        else:
+            self.config_status.setStyleSheet("color: #8ea1b6;")
+            self.config_status.setText("已加载当前配置")
 
     def _current_difficulty(self) -> int:
         value = self.difficulty_combo.currentData()
@@ -1838,23 +1874,61 @@ class MainWindow(QMainWindow):
         self.config_status.setStyleSheet("color: #f87171;")
         self.config_status.setText(message)
 
-    def _show_backup_error(self, message: str, detail: str = "") -> None:
-        self._show_fallback_panel()
-        self._set_control_invalid(self.backup_combo, True)
-        self.fallback_hint.setStyleSheet("color: #f87171;")
-        self.fallback_hint.setText(message)
-        self._show_config_error("备用英雄设置无效", detail or message)
+    def _validation_error_for_hero(self, name: str, label: str, allow_empty: bool = False) -> str:
+        if not name:
+            return "" if allow_empty else f"{label}不能为空，请从候选中选择。"
+        if name not in self.heroes:
+            return f"{label}“{name}”不存在，请从候选中选择。"
+        if hero_card_path(name, self.project_root) is None:
+            return f"{label}“{name}”缺少卡片文件。"
+        return ""
 
-    def _clear_config_validation(self) -> None:
-        self._set_control_invalid(self.hero_combo, False)
-        self._set_control_invalid(self.backup_combo, False)
+    def _validate_config_fields(self, update_status: bool = True) -> bool:
+        hero = self.hero_combo.currentText().strip()
+        backup = self._selected_backup_hero()
+        hero_error = self._validation_error_for_hero(hero, "目标英雄")
+        backup_error = self._validation_error_for_hero(
+            backup, "备用英雄", allow_empty=True
+        )
+        if backup and backup == hero:
+            backup_error = "备用英雄不能与目标英雄相同。"
+        self._hero_validation_error = hero_error
+        self._backup_validation_error = backup_error
+
+        self._set_control_invalid(self.hero_combo, bool(hero_error))
+        self._set_control_invalid(self.backup_combo, bool(backup_error))
+        self.hero_error.setText(hero_error)
+        self.fallback_error.setText(backup_error)
+        self.fallback_error.setVisible(bool(backup_error))
         self._update_backup_button()
+        if self.fallback_panel.isVisible():
+            self._position_fallback_panel()
+
+        valid = not hero_error and not backup_error
+        if update_status:
+            self._refresh_validation_summary()
+        return valid
+
+    def _refresh_validation_summary(self) -> None:
+        if self._hero_validation_error and self._backup_validation_error:
+            self._show_config_error(
+                "目标英雄和备用英雄均无效",
+                f"{self._hero_validation_error}\n{self._backup_validation_error}",
+            )
+        elif self._hero_validation_error:
+            self._show_config_error("目标英雄无效", self._hero_validation_error)
+        elif self._backup_validation_error:
+            self._show_config_error("备用英雄无效", self._backup_validation_error)
+        elif not self._loading_config:
+            self._mark_config_dirty()
 
     def _update_backup_button(self) -> None:
-        self.fallback_hint.setStyleSheet("")
         selected = self._selected_backup_hero()
         if selected:
-            self.btn_fallback_settings.setText(f"备用英雄 · {selected}")
+            invalid_suffix = "（无效）" if self._backup_validation_error else ""
+            self.btn_fallback_settings.setText(
+                f"备用英雄 · {selected}{invalid_suffix}"
+            )
             hint = (
                 f"仅当目标英雄未能选中时尝试“{selected}”；"
                 "正常对局不会切换英雄。"
@@ -1868,13 +1942,11 @@ class MainWindow(QMainWindow):
         self.fallback_hint.setText(hint)
 
     def _on_backup_changed(self, _text: str = "") -> None:
-        self._set_control_invalid(self.backup_combo, False)
-        self._update_backup_button()
         panel = getattr(self, "fallback_panel", None)
         if panel is not None and panel.isVisible():
             self._position_fallback_panel()
         if not self._loading_config:
-            self._mark_config_dirty()
+            self._validate_config_fields(update_status=True)
 
     def _difficulty_label(self, n: int) -> str:
         return difficulty_name(int(n)) or str(int(n))
@@ -1919,10 +1991,9 @@ class MainWindow(QMainWindow):
         self.hero_preview.setPixmap(canvas)
 
     def _on_hero_changed(self, _text: str) -> None:
-        self._set_control_invalid(self.hero_combo, False)
         self._update_hero_preview()
         if not self._loading_config:
-            self._mark_config_dirty()
+            self._validate_config_fields(update_status=True)
 
     def _on_config_changed(self, _value: object = None) -> None:
         if not self._loading_config:
@@ -1934,41 +2005,14 @@ class MainWindow(QMainWindow):
         self.config_status.setText("有未保存修改（下一局生效）")
 
     def _save_config(self, silent: bool) -> bool:
-        self._clear_config_validation()
+        if not self._validate_config_fields(update_status=False):
+            if self._backup_validation_error:
+                self._show_fallback_panel()
+                self._position_fallback_panel()
+            self._refresh_validation_summary()
+            return False
         hero = self.hero_combo.currentText().strip()
-        if not hero or hero not in self.heroes:
-            self._set_control_invalid(self.hero_combo, True)
-            self._show_config_error(
-                "目标英雄不存在，请从候选中选择",
-                f"英雄“{hero or '空'}”不在英雄卡片库中。",
-            )
-            return False
-        if hero_card_path(hero, self.project_root) is None:
-            self._set_control_invalid(self.hero_combo, True)
-            self._show_config_error(
-                "目标英雄缺少卡片文件",
-                f"找不到 assets/hero_{hero}.png，请先补充英雄卡片。",
-            )
-            return False
         backup_hero = self._selected_backup_hero()
-        if backup_hero:
-            if backup_hero == hero:
-                self._show_backup_error(
-                    "备用英雄不能与目标英雄相同，请重新选择或设为“不设置”。",
-                )
-                return False
-            if backup_hero not in self.heroes:
-                self._show_backup_error(
-                    f"备用英雄“{backup_hero}”不存在，请从候选中选择。",
-                    f"备用英雄“{backup_hero}”不在英雄卡片库中。",
-                )
-                return False
-            if hero_card_path(backup_hero, self.project_root) is None:
-                self._show_backup_error(
-                    f"备用英雄“{backup_hero}”缺少卡片文件。",
-                    f"找不到 assets/hero_{backup_hero}.png，请先补充英雄卡片。",
-                )
-                return False
         difficulty = self._current_difficulty()
         try:
             write_run_mode(
@@ -1979,14 +2023,13 @@ class MainWindow(QMainWindow):
                 close_game_on_stop=self.chk_close_game.isChecked(),
             )
         except Exception as exc:
-            self._set_control_invalid(self.hero_combo, False)
-            self._set_control_invalid(self.backup_combo, False)
             self._show_config_error(
                 "保存配置失败，请检查文件权限",
                 str(exc),
             )
             return False
-        self._clear_config_validation()
+        self._validate_config_fields(update_status=False)
+        self.config_status.setToolTip("")
         self.config_status.setStyleSheet("color: #4ade80;")
         self.config_status.setText("已保存（下一局生效）")
         if not silent:
@@ -2050,10 +2093,12 @@ class MainWindow(QMainWindow):
             previous_backup if previous_backup in self.heroes else ""
         )
         self.backup_combo.setCurrentText(backup_target or BACKUP_NONE_LABEL)
-        self._update_backup_button()
         self._loading_config = False
         self._update_hero_preview()
-        if select_name:
+        valid = self._validate_config_fields(update_status=False)
+        if not valid:
+            self._refresh_validation_summary()
+        elif select_name:
             self.config_status.setStyleSheet(
                 "color: #86efac; background: #10261c; border: 1px solid #24573f;"
                 " border-radius: 10px; padding: 4px 10px;"
@@ -2230,6 +2275,14 @@ class MainWindow(QMainWindow):
             return False
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802
+        hero_line = self.hero_combo.lineEdit() if hasattr(self, "hero_combo") else None
+        backup_line = self.backup_combo.lineEdit() if hasattr(self, "backup_combo") else None
+        refocus_events = (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress)
+        if event.type() in refocus_events:
+            if obj is hero_line:
+                QTimer.singleShot(0, self._reopen_hero_completions)
+            elif obj is backup_line:
+                QTimer.singleShot(0, self._reopen_backup_completions)
         if event.type() == QEvent.Type.MouseButtonPress:
             try:
                 global_pos = event.globalPosition().toPoint()
