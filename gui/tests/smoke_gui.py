@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QEvent, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, Qt  # noqa: E402
 from PySide6.QtGui import QFocusEvent, QFont  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPlainTextEdit  # noqa: E402
 
@@ -132,9 +132,8 @@ def main() -> int:
     win.hero_combo.setEditText("不存在的英雄")
     app.processEvents()
     assert win.hero_combo.property("invalid") == "true"
-    assert "不存在" in win.hero_error.text()
     assert win._save_config(silent=True) is False
-    assert "目标英雄无效" in win.config_status.text()
+    assert "目标英雄" in win.config_status.text()
     win.hero_combo.setEditText(original_hero)
     win.backup_combo.setEditText("上关")
     app.processEvents()
@@ -148,7 +147,6 @@ def main() -> int:
     app.processEvents()
     assert win.hero_combo.property("invalid") == "true"
     assert win.backup_combo.property("invalid") == "true"
-    assert "目标英雄" in win.hero_error.text()
     assert "备用英雄" in win.fallback_error.text()
     assert win.config_status.text() == "目标英雄和备用英雄均无效"
     assert win.fallback_panel.isVisible()
@@ -159,8 +157,18 @@ def main() -> int:
         QFocusEvent(QEvent.Type.FocusIn),
     )
     app.processEvents()
+    app.processEvents()
     assert win._hero_completer.popup().isVisible()
     assert "云缨" in win._hero_search_model.stringList()
+    combo_anchor = win.hero_combo.rect().translated(
+        win.hero_combo.mapToGlobal(QPoint(0, 0))
+    )
+    popup_geo = win._hero_completer.popup().geometry()
+    assert popup_geo.width() == win.hero_combo.width()
+    assert (
+        popup_geo.top() > combo_anchor.bottom()
+        or popup_geo.bottom() < combo_anchor.top()
+    )
     win.hero_combo.setEditText(original_hero)
     win.backup_combo.setEditText(original_backup)
     app.processEvents()

@@ -1465,10 +1465,6 @@ class MainWindow(QMainWindow):
             )
             self.hero_combo.lineEdit().installEventFilter(self)
         hero_field.addWidget(self.hero_combo)
-        self.hero_error = QLabel("")
-        self.hero_error.setObjectName("validationError")
-        self.hero_error.setFixedHeight(17)
-        hero_field.addWidget(self.hero_error)
 
         difficulty_field = QVBoxLayout()
         difficulty_field.setSpacing(6)
@@ -1688,6 +1684,9 @@ class MainWindow(QMainWindow):
         completer.setCompletionPrefix("")
         popup = completer.popup()
         if popup is not None:
+            popup.setObjectName("comboPopupList")
+            popup.setUniformItemSizes(True)
+            popup.setTextElideMode(Qt.TextElideMode.ElideRight)
             popup.setItemDelegate(ComboItemDelegate(popup))
         combo.setCompleter(completer)
         completer.activated[str].connect(activated_slot)
@@ -1717,6 +1716,34 @@ class MainWindow(QMainWindow):
             # 若候选被预选，Qt 会把“上官”误替换成“上官婉儿”。
             popup.clearSelection()
             popup.setCurrentIndex(QModelIndex())
+            QTimer.singleShot(
+                0,
+                lambda c=combo, cp=completer: self._place_completer_popup(c, cp),
+            )
+
+    def _place_completer_popup(self, combo: QComboBox, completer: QCompleter) -> None:
+        """候选弹窗与下拉框等宽、间隔 6px，并限制为 5 行，避免紧贴或过长。"""
+        popup = completer.popup()
+        if popup is None or not popup.isVisible():
+            return
+        popup.clearSelection()
+        popup.setCurrentIndex(QModelIndex())
+        anchor = combo.rect().translated(combo.mapToGlobal(QPoint(0, 0)))
+        width = max(180, combo.width())
+        row_height = popup.sizeHintForRow(0) if popup.model() is not None else 34
+        row_height = max(34, int(row_height))
+        height = min(popup.height(), row_height * 5 + 16)
+        height = max(row_height + 16, height)
+        gap = 6
+        x = anchor.left()
+        y = anchor.bottom() + 1 + gap
+        screen = combo.screen().availableGeometry() if combo.screen() is not None else None
+        if screen is not None:
+            if y + height > screen.bottom() + 1:
+                y = anchor.top() - height - gap
+            x = max(screen.left(), min(x, screen.right() - width + 1))
+            y = max(screen.top(), min(y, screen.bottom() - height + 1))
+        popup.setGeometry(x, y, width, height)
 
     def _on_hero_search_edited(self, text: str) -> None:
         self._update_filtered_completions(
@@ -1897,7 +1924,6 @@ class MainWindow(QMainWindow):
 
         self._set_control_invalid(self.hero_combo, bool(hero_error))
         self._set_control_invalid(self.backup_combo, bool(backup_error))
-        self.hero_error.setText(hero_error)
         self.fallback_error.setText(backup_error)
         self.fallback_error.setVisible(bool(backup_error))
         self._update_backup_button()
@@ -1916,9 +1942,15 @@ class MainWindow(QMainWindow):
                 f"{self._hero_validation_error}\n{self._backup_validation_error}",
             )
         elif self._hero_validation_error:
-            self._show_config_error("目标英雄无效", self._hero_validation_error)
+            self._show_config_error(
+                "目标英雄未选择有效英雄",
+                self._hero_validation_error,
+            )
         elif self._backup_validation_error:
-            self._show_config_error("备用英雄无效", self._backup_validation_error)
+            self._show_config_error(
+                "备用英雄未选择有效英雄",
+                self._backup_validation_error,
+            )
         elif not self._loading_config:
             self._mark_config_dirty()
 
